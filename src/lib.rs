@@ -10,7 +10,8 @@ pub use taffy;
 pub use atlas::{
     AtlasUpload, DEFAULT_ICON_ATLAS_H, DEFAULT_ICON_ATLAS_W, DEFAULT_THUMBNAIL_MAX_PX, FontId,
     GlyphAtlas, GpuGlyphCurve, IconAtlas, IconAtlasSpec, IconRect, ImageAtlas, ImageAtlasSpec,
-    TextLayoutCache, TextShadow, WrappedLine, decode_png_rgba, decode_rgba, downsample_rgba,
+    TextEmitOptions, TextLayoutCache, TextShadow, WrappedLine, decode_png_rgba, decode_rgba,
+    downsample_rgba,
 };
 pub use canvas::{CommandStampCache, TiledCanvas};
 pub use color::{

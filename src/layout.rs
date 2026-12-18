@@ -1503,16 +1503,18 @@ fn emit_node<A, H, M, I, C>(
                 } else {
                     rect.x
                 };
-                pass.glyphs.emit_text_clipped(
+                pass.glyphs.emit_text_with_options(
                     pass.commands,
-                    text.font,
                     slice,
-                    x * s,
-                    y * s,
-                    font_px,
-                    text.color,
-                    state.clip_index,
-                    scaled_shadow,
+                    crate::atlas::TextEmitOptions {
+                        font_id: text.font,
+                        origin_x_px: x * s,
+                        origin_y_px: y * s,
+                        size_px: font_px,
+                        color_linear: text.color,
+                        clip_index: state.clip_index,
+                        shadow: scaled_shadow,
+                    },
                 );
                 y += line_h + 2.0 * state.child_scale;
             }

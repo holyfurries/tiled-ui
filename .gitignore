@@ -1,8 +1,10 @@
 *
 !*/
 !/.gitignore
+!/.github/workflows/ci.yml
 !/Cargo.toml
 !/README.md
+!/rustfmt.toml
 !/src/**/*.rs
 !/src/**/*.wgsl
 !/tests/**/*.rs

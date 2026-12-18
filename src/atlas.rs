@@ -44,6 +44,18 @@ impl TextShadow {
     }
 }
 
+/// Options for emitting a single line of GPU Bezier text via [`GlyphAtlas::emit_text_with_options`].
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct TextEmitOptions {
+    pub font_id: FontId,
+    pub origin_x_px: f32,
+    pub origin_y_px: f32,
+    pub size_px: f32,
+    pub color_linear: [f32; 4],
+    pub clip_index: u8,
+    pub shadow: Option<TextShadow>,
+}
+
 /// One quadratic Bezier curve in normalized Y-down `[0, 1] x [0, 1]` glyph-box coordinates.
 /// Packed as 32 bytes (`p01 = (p0.x, p0.y, p1.x, p1.y)`, `p2 = (p2.x, p2.y, 0, 0)`).
 #[repr(C)]
@@ -409,6 +421,109 @@ impl GlyphAtlas {
         max_w
     }
 
+    pub fn emit_text_with_options(
+        &mut self,
+        commands: &mut Vec<GpuCommand>,
+        text: &str,
+        options: TextEmitOptions,
+    ) -> f32 {
+        let size_px = options.size_px.max(4.0);
+        let line_height_px = self.line_height(options.font_id, size_px);
+        let primary_metrics = self.metrics[usize::from(options.font_id.0)];
+        let baseline_y_px =
+            options.origin_y_px + (line_height_px + size_px * primary_metrics.cap_ratio) * 0.5;
+        let mut pen_x_px = options.origin_x_px;
+        let mut prev_glyph: Option<(FontId, GlyphId)> = None;
+        let flags = pack_cmd_flags(KIND_GLYPH, options.clip_index, 0, 0);
+        let shadow_spec = options.shadow.and_then(|shadow| {
+            let shadow_alpha = (options.color_linear[3] * shadow.color[3]).clamp(0.0, 1.0);
+            (shadow_alpha > 0.004).then_some((
+                shadow.offset_px[0],
+                shadow.offset_px[1],
+                [
+                    shadow.color[0],
+                    shadow.color[1],
+                    shadow.color[2],
+                    shadow_alpha,
+                ],
+            ))
+        });
+
+        for ch in text.chars() {
+            let resolved = self.resolve_glyph(options.font_id, ch);
+            let (resolved_font, glyph_id) = match resolved {
+                Some(pair) => pair,
+                None => {
+                    if !ch.is_whitespace() {
+                        self.record_missing(options.font_id, ch);
+                    }
+                    (options.font_id, GlyphId(0))
+                }
+            };
+            let font_index = usize::from(resolved_font.0);
+            let resolved_metrics = self.metrics[font_index];
+            let scaled = self.fonts[font_index]
+                .as_scaled(PxScale::from(size_px * resolved_metrics.px_scale_mult));
+            if let Some((prev_font, prev_id)) = prev_glyph
+                && prev_font == resolved_font
+            {
+                pen_x_px += scaled.kern(prev_id, glyph_id);
+            }
+            let advance_px = scaled.h_advance(glyph_id);
+            let scale_x = scaled.h_scale_factor();
+            let scale_y = scaled.v_scale_factor();
+            if !ch.is_whitespace() && resolved.is_some() {
+                let glyph = self.ensure_glyph(resolved_font, glyph_id);
+                if glyph.curve_count > 0 {
+                    let glyph_x_px = pen_x_px + glyph.x_min * scale_x;
+                    let glyph_y_px = baseline_y_px - glyph.y_max * scale_y;
+                    let glyph_w_px = glyph.width * scale_x;
+                    let glyph_h_px = glyph.height * scale_y;
+                    let extra = [
+                        glyph.curve_offset as f32,
+                        glyph.curve_count as f32,
+                        glyph_w_px,
+                        glyph_h_px,
+                    ];
+                    if let Some((shadow_dx_px, shadow_dy_px, shadow_color)) = shadow_spec {
+                        commands.push(GpuCommand {
+                            rect: [
+                                glyph_x_px - 1.0 + shadow_dx_px,
+                                glyph_y_px - 1.0 + shadow_dy_px,
+                                glyph_w_px + 2.0,
+                                glyph_h_px + 2.0,
+                            ],
+                            fill: shadow_color,
+                            extra,
+                            p0: 0.0,
+                            p1: 0.0,
+                            flags,
+                            aux_rgba: 0,
+                        });
+                    }
+                    // 1 px margin on all sides so anti-aliased edge pixels are never clipped.
+                    commands.push(GpuCommand {
+                        rect: [
+                            glyph_x_px - 1.0,
+                            glyph_y_px - 1.0,
+                            glyph_w_px + 2.0,
+                            glyph_h_px + 2.0,
+                        ],
+                        fill: options.color_linear,
+                        extra,
+                        p0: 0.0,
+                        p1: 0.0,
+                        flags,
+                        aux_rgba: 0,
+                    });
+                }
+            }
+            pen_x_px += advance_px;
+            prev_glyph = Some((resolved_font, glyph_id));
+        }
+        pen_x_px - options.origin_x_px
+    }
+
     #[allow(clippy::too_many_arguments)]
     pub fn emit_text(
         &mut self,
@@ -420,16 +535,18 @@ impl GlyphAtlas {
         size_px: f32,
         color_linear: [f32; 4],
     ) -> f32 {
-        self.emit_text_clipped(
+        self.emit_text_with_options(
             commands,
-            font_id,
             text,
-            origin_x,
-            origin_y,
-            size_px,
-            color_linear,
-            0,
-            None,
+            TextEmitOptions {
+                font_id,
+                origin_x_px: origin_x,
+                origin_y_px: origin_y,
+                size_px,
+                color_linear,
+                clip_index: 0,
+                shadow: None,
+            },
         )
     }
 
@@ -446,80 +563,19 @@ impl GlyphAtlas {
         clip_index: u8,
         shadow: Option<TextShadow>,
     ) -> f32 {
-        let size_px = size_px.max(4.0);
-        let line_h = self.line_height(font_id, size_px);
-        let primary_metrics = self.metrics[usize::from(font_id.0)];
-        let baseline = origin_y + (line_h + size_px * primary_metrics.cap_ratio) * 0.5;
-        let mut pen_x = origin_x;
-        let mut prev: Option<(FontId, GlyphId)> = None;
-        let flags = pack_cmd_flags(KIND_GLYPH, clip_index, 0, 0);
-        let shadow_spec = shadow.and_then(|sh| {
-            let a = (color_linear[3] * sh.color[3]).clamp(0.0, 1.0);
-            (a > 0.004).then_some((
-                sh.offset_px[0],
-                sh.offset_px[1],
-                [sh.color[0], sh.color[1], sh.color[2], a],
-            ))
-        });
-
-        for ch in text.chars() {
-            let resolved = self.resolve_glyph(font_id, ch);
-            let (resolved_font, id) = match resolved {
-                Some(pair) => pair,
-                None => {
-                    if !ch.is_whitespace() {
-                        self.record_missing(font_id, ch);
-                    }
-                    (font_id, GlyphId(0))
-                }
-            };
-            let r_idx = usize::from(resolved_font.0);
-            let r_metrics = self.metrics[r_idx];
-            let scaled =
-                self.fonts[r_idx].as_scaled(PxScale::from(size_px * r_metrics.px_scale_mult));
-            if let Some((pf, pid)) = prev
-                && pf == resolved_font
-            {
-                pen_x += scaled.kern(pid, id);
-            }
-            let advance = scaled.h_advance(id);
-            let sx = scaled.h_scale_factor();
-            let sy = scaled.v_scale_factor();
-            if !ch.is_whitespace() && resolved.is_some() {
-                let glyph = self.ensure_glyph(resolved_font, id);
-                if glyph.curve_count > 0 {
-                    let gx = pen_x + glyph.x_min * sx;
-                    let gy = baseline - glyph.y_max * sy;
-                    let gw = glyph.width * sx;
-                    let gh = glyph.height * sy;
-                    let extra = [glyph.curve_offset as f32, glyph.curve_count as f32, gw, gh];
-                    if let Some((dx, dy, shadow_color)) = shadow_spec {
-                        commands.push(GpuCommand {
-                            rect: [gx - 1.0 + dx, gy - 1.0 + dy, gw + 2.0, gh + 2.0],
-                            fill: shadow_color,
-                            extra,
-                            p0: 0.0,
-                            p1: 0.0,
-                            flags,
-                            aux_rgba: 0,
-                        });
-                    }
-                    // 1 px margin on all sides so anti-aliased edge pixels are never clipped.
-                    commands.push(GpuCommand {
-                        rect: [gx - 1.0, gy - 1.0, gw + 2.0, gh + 2.0],
-                        fill: color_linear,
-                        extra,
-                        p0: 0.0,
-                        p1: 0.0,
-                        flags,
-                        aux_rgba: 0,
-                    });
-                }
-            }
-            pen_x += advance;
-            prev = Some((resolved_font, id));
-        }
-        pen_x - origin_x
+        self.emit_text_with_options(
+            commands,
+            text,
+            TextEmitOptions {
+                font_id,
+                origin_x_px: origin_x,
+                origin_y_px: origin_y,
+                size_px,
+                color_linear,
+                clip_index,
+                shadow,
+            },
+        )
     }
 
     fn ensure_glyph(&mut self, font_id: FontId, glyph: GlyphId) -> CurveGlyph {
@@ -554,101 +610,16 @@ impl GlyphAtlas {
             return empty;
         }
 
-        let norm = |p: Point| -> [f32; 2] { [(p.x - x_min) / width, (y_max - p.y) / height] };
-        let mut raw_curves: Vec<GpuGlyphCurve> = Vec::with_capacity(outline.curves.len());
-        let mut push_quad = |a: [f32; 2], b: [f32; 2], c: [f32; 2]| {
-            let max_x = a[0].max(b[0]).max(c[0]);
-            let max_y = a[1].max(b[1]).max(c[1]);
-            raw_curves.push(GpuGlyphCurve {
-                p01: [a[0], a[1], b[0], b[1]],
-                p2_pad: [c[0], c[1], max_x, max_y],
-            });
-        };
-        for curve in outline.curves {
-            match curve {
-                OutlineCurve::Line(p0, p1) => {
-                    let a = norm(p0);
-                    let c = norm(p1);
-                    let b = [0.5 * (a[0] + c[0]), 0.5 * (a[1] + c[1])];
-                    push_quad(a, b, c);
-                }
-                OutlineCurve::Quad(p0, p1, p2) => {
-                    push_quad(norm(p0), norm(p1), norm(p2));
-                }
-                OutlineCurve::Cubic(p0, p1, p2, p3) => {
-                    // Split cubic at t = 0.5 into two quadratics (only needed for CFF/OTF fonts).
-                    let a = norm(p0);
-                    let b = norm(p1);
-                    let c = norm(p2);
-                    let d = norm(p3);
-                    let mid = |u: [f32; 2], v: [f32; 2]| [0.5 * (u[0] + v[0]), 0.5 * (u[1] + v[1])];
-                    let ab = mid(a, b);
-                    let bc = mid(b, c);
-                    let cd = mid(c, d);
-                    let abc = mid(ab, bc);
-                    let bcd = mid(bc, cd);
-                    let m = mid(abc, bcd);
-                    let q1 = [
-                        0.75 * (ab[0] + abc[0]) - 0.25 * (a[0] + m[0]),
-                        0.75 * (ab[1] + abc[1]) - 0.25 * (a[1] + m[1]),
-                    ];
-                    let q2 = [
-                        0.75 * (bcd[0] + cd[0]) - 0.25 * (m[0] + d[0]),
-                        0.75 * (bcd[1] + cd[1]) - 0.25 * (m[1] + d[1]),
-                    ];
-                    push_quad(a, q1, m);
-                    push_quad(m, q2, d);
-                }
-            }
-        }
-
-        // Pack 1-slot Slug 4x4 band header followed by descending-max sorted H-band and V-band curves.
+        let raw_curves = glyph_extract_curves(&outline.curves, x_min, y_max, width, height);
         let offset = self.curves.len() as u32;
         self.curves.push(GpuGlyphCurve::zeroed());
 
-        let mut h_meta = [0.0f32; 4];
-        let mut v_meta = [0.0f32; 4];
-        let mut band_buf: Vec<GpuGlyphCurve> = Vec::with_capacity(raw_curves.len());
-
-        for (band, slot) in h_meta.iter_mut().enumerate() {
-            let lo = band as f32 * 0.25;
-            let hi = (band + 1) as f32 * 0.25;
-            band_buf.clear();
-            for &c in &raw_curves {
-                let min_y = c.p01[1].min(c.p01[3]).min(c.p2_pad[1]);
-                let max_y = c.p2_pad[3];
-                if max_y > min_y && max_y >= lo && min_y <= hi {
-                    band_buf.push(c);
-                }
-            }
-            band_buf.sort_by(|a, b| b.p2_pad[2].total_cmp(&a.p2_pad[2]));
-            let rel = (self.curves.len() as u32 - offset) & 0xFFFF;
-            let cnt = (band_buf.len() as u32).min(0x7F00);
-            *slot = f32::from_bits(rel | (cnt << 16));
-            self.curves.extend_from_slice(&band_buf[..cnt as usize]);
-        }
-
-        for (band, slot) in v_meta.iter_mut().enumerate() {
-            let lo = band as f32 * 0.25;
-            let hi = (band + 1) as f32 * 0.25;
-            band_buf.clear();
-            for &c in &raw_curves {
-                let min_x = c.p01[0].min(c.p01[2]).min(c.p2_pad[0]);
-                let max_x = c.p2_pad[2];
-                if max_x > min_x && max_x >= lo && min_x <= hi {
-                    band_buf.push(c);
-                }
-            }
-            band_buf.sort_by(|a, b| b.p2_pad[3].total_cmp(&a.p2_pad[3]));
-            let rel = (self.curves.len() as u32 - offset) & 0xFFFF;
-            let cnt = (band_buf.len() as u32).min(0x7F00);
-            *slot = f32::from_bits(rel | (cnt << 16));
-            self.curves.extend_from_slice(&band_buf[..cnt as usize]);
-        }
+        let horizontal_meta = glyph_pack_bands(&raw_curves, offset, true, &mut self.curves);
+        let vertical_meta = glyph_pack_bands(&raw_curves, offset, false, &mut self.curves);
 
         self.curves[offset as usize] = GpuGlyphCurve {
-            p01: h_meta,
-            p2_pad: v_meta,
+            p01: horizontal_meta,
+            p2_pad: vertical_meta,
         };
         let count = raw_curves.len() as u32;
         let entry = CurveGlyph {
@@ -663,6 +634,103 @@ impl GlyphAtlas {
         self.version += 1;
         entry
     }
+}
+
+fn glyph_make_quad(start: [f32; 2], control: [f32; 2], end: [f32; 2]) -> GpuGlyphCurve {
+    let max_x = start[0].max(control[0]).max(end[0]);
+    let max_y = start[1].max(control[1]).max(end[1]);
+    GpuGlyphCurve {
+        p01: [start[0], start[1], control[0], control[1]],
+        p2_pad: [end[0], end[1], max_x, max_y],
+    }
+}
+
+fn glyph_extract_curves(
+    outline_curves: &[OutlineCurve],
+    x_min: f32,
+    y_max: f32,
+    width: f32,
+    height: f32,
+) -> Vec<GpuGlyphCurve> {
+    let normalize =
+        |point: Point| -> [f32; 2] { [(point.x - x_min) / width, (y_max - point.y) / height] };
+    let midpoint =
+        |left: [f32; 2], right: [f32; 2]| [0.5 * (left[0] + right[0]), 0.5 * (left[1] + right[1])];
+    let mut curves = Vec::with_capacity(outline_curves.len());
+    for outline_curve in outline_curves {
+        match *outline_curve {
+            OutlineCurve::Line(p0, p1) => {
+                let start = normalize(p0);
+                let end = normalize(p1);
+                curves.push(glyph_make_quad(start, midpoint(start, end), end));
+            }
+            OutlineCurve::Quad(p0, p1, p2) => {
+                curves.push(glyph_make_quad(normalize(p0), normalize(p1), normalize(p2)));
+            }
+            OutlineCurve::Cubic(p0, p1, p2, p3) => {
+                let p0_norm = normalize(p0);
+                let p1_norm = normalize(p1);
+                let p2_norm = normalize(p2);
+                let p3_norm = normalize(p3);
+                let mid_01 = midpoint(p0_norm, p1_norm);
+                let mid_12 = midpoint(p1_norm, p2_norm);
+                let mid_23 = midpoint(p2_norm, p3_norm);
+                let mid_012 = midpoint(mid_01, mid_12);
+                let mid_123 = midpoint(mid_12, mid_23);
+                let split_point = midpoint(mid_012, mid_123);
+                let ctrl_first = [
+                    0.75 * (mid_01[0] + mid_012[0]) - 0.25 * (p0_norm[0] + split_point[0]),
+                    0.75 * (mid_01[1] + mid_012[1]) - 0.25 * (p0_norm[1] + split_point[1]),
+                ];
+                let ctrl_second = [
+                    0.75 * (mid_123[0] + mid_23[0]) - 0.25 * (split_point[0] + p3_norm[0]),
+                    0.75 * (mid_123[1] + mid_23[1]) - 0.25 * (split_point[1] + p3_norm[1]),
+                ];
+                curves.push(glyph_make_quad(p0_norm, ctrl_first, split_point));
+                curves.push(glyph_make_quad(split_point, ctrl_second, p3_norm));
+            }
+        }
+    }
+    curves
+}
+
+fn glyph_pack_bands(
+    raw_curves: &[GpuGlyphCurve],
+    header_offset: u32,
+    horizontal: bool,
+    out_curves: &mut Vec<GpuGlyphCurve>,
+) -> [f32; 4] {
+    let mut band_meta = [0.0f32; 4];
+    let mut band_scratch: Vec<GpuGlyphCurve> = Vec::with_capacity(raw_curves.len());
+    for (band_index, meta_slot) in band_meta.iter_mut().enumerate() {
+        let band_lo = band_index as f32 * 0.25;
+        let band_hi = (band_index + 1) as f32 * 0.25;
+        band_scratch.clear();
+        for &curve in raw_curves {
+            let (axis_min, axis_max) = if horizontal {
+                (
+                    curve.p01[1].min(curve.p01[3]).min(curve.p2_pad[1]),
+                    curve.p2_pad[3],
+                )
+            } else {
+                (
+                    curve.p01[0].min(curve.p01[2]).min(curve.p2_pad[0]),
+                    curve.p2_pad[2],
+                )
+            };
+            if axis_max > axis_min && axis_max >= band_lo && axis_min <= band_hi {
+                band_scratch.push(curve);
+            }
+        }
+        let sort_axis = if horizontal { 2 } else { 3 };
+        band_scratch
+            .sort_by(|left, right| right.p2_pad[sort_axis].total_cmp(&left.p2_pad[sort_axis]));
+        let rel_offset = (out_curves.len() as u32 - header_offset) & 0xFFFF;
+        let curve_count = (band_scratch.len() as u32).min(0x7F00);
+        *meta_slot = f32::from_bits(rel_offset | (curve_count << 16));
+        out_curves.extend_from_slice(&band_scratch[..curve_count as usize]);
+    }
+    band_meta
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
