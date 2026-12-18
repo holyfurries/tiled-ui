@@ -1,0 +1,8 @@
+*
+!*/
+!/.gitignore
+!/Cargo.toml
+!/README.md
+!/src/**/*.rs
+!/src/**/*.wgsl
+/target/

@@ -1,0 +1,64 @@
+/// Opaque linear white (`[1.0, 1.0, 1.0, 1.0]`).
+pub const WHITE: [f32; 4] = [1.0, 1.0, 1.0, 1.0];
+
+const fn srgb_ch(c: f32) -> f32 {
+    let c = c as f64;
+    if c <= 0.04045 {
+        (c / 12.92) as f32
+    } else {
+        // Exact IEC 61966-2-1 sRGB -> linear: ((c + 0.055) / 1.055)^2.4 = x^2 * (x^(1/5))^2.
+        // For c > 0.04045, x is in (0.09, 1.0] so r = x^(1/5) lies in (0.618, 1.0];
+        // 6 Newton iterations from 0.85 converge to full f64 precision.
+        let x = (c + 0.055) / 1.055;
+        let mut r = 0.85_f64;
+        let mut i = 0;
+        while i < 6 {
+            let r2 = r * r;
+            r = (4.0 * r + x / (r2 * r2)) * 0.2;
+            i += 1;
+        }
+        (x * x * r * r) as f32
+    }
+}
+
+/// Converts an sRGB `[r, g, b, a]` color (each in `0.0..=1.0`) to linear RGBA at compile time.
+pub const fn srgb_const(r: f32, g: f32, b: f32, a: f32) -> [f32; 4] {
+    [srgb_ch(r), srgb_ch(g), srgb_ch(b), a]
+}
+
+/// Returns `color` with its alpha channel replaced by `alpha`.
+pub const fn with_alpha(mut color: [f32; 4], alpha: f32) -> [f32; 4] {
+    color[3] = alpha;
+    color
+}
+
+/// Converts an 8-bit sRGB channel to linear `0.0..=1.0`.
+pub fn srgb_u8_to_linear(v: u8) -> f32 {
+    let c = f32::from(v) / 255.0;
+    if c <= 0.04045 {
+        c / 12.92
+    } else {
+        ((c + 0.055) / 1.055).powf(2.4)
+    }
+}
+
+/// Converts a linear `0.0..=1.0` channel to 8-bit sRGB.
+pub fn linear_to_srgb_u8(v: f32) -> u8 {
+    let c = v.clamp(0.0, 1.0);
+    let s = if c <= 0.0031308 {
+        c * 12.92
+    } else {
+        1.055 * c.powf(1.0 / 2.4) - 0.055
+    };
+    (s * 255.0 + 0.5) as u8
+}
+
+/// Packs a linear RGBA color into little-endian sRGB RGBA8 (`unpack4x8unorm` layout) to preserve
+/// perceptual shadow precision in 32 bits.
+pub fn pack_linear_as_srgb_rgba8(linear: [f32; 4]) -> u32 {
+    let r = u32::from(linear_to_srgb_u8(linear[0]));
+    let g = u32::from(linear_to_srgb_u8(linear[1]));
+    let b = u32::from(linear_to_srgb_u8(linear[2]));
+    let a = (linear[3].clamp(0.0, 1.0) * 255.0 + 0.5) as u32;
+    r | (g << 8) | (b << 16) | (a << 24)
+}

@@ -1,0 +1,324 @@
+use std::collections::HashMap;
+use std::hash::Hash;
+
+use crate::atlas::{AtlasUpload, GlyphAtlas};
+use crate::gpu::{GpuFrameData, MAX_CLIP_RECTS};
+use crate::layout::CursorIcon;
+use crate::tiler::{GpuCommand, MAX_XFORMS, TileGrid, TileStats};
+
+const MAX_STAMP_CACHE_ENTRIES: usize = 512;
+
+/// Reusable frame command buffer, scissor/transform table, platform state diff, and 16x16 binner.
+///
+/// Owns all per-frame GPU submission buffers so callers only clear once per frame, emit commands
+/// (via [`crate::Ui`] or directly into `commands`), and call [`Self::commit`].
+pub struct TiledCanvas {
+    pub tiler: TileGrid,
+    pub commands: Vec<GpuCommand>,
+    pub clip_rects: [[f32; 4]; MAX_CLIP_RECTS],
+    pub clip_count: usize,
+    pub xforms: [[f32; 4]; MAX_XFORMS],
+    pub xform_count: usize,
+    prev_cursor: CursorIcon,
+}
+
+impl Default for TiledCanvas {
+    fn default() -> Self {
+        Self::with_capacity(512)
+    }
+}
+
+impl TiledCanvas {
+    pub fn with_capacity(command_capacity: usize) -> Self {
+        Self {
+            tiler: TileGrid::default(),
+            commands: Vec::with_capacity(command_capacity),
+            clip_rects: [[0.0; 4]; MAX_CLIP_RECTS],
+            clip_count: 0,
+            xforms: [[0.0; 4]; MAX_XFORMS],
+            xform_count: 0,
+            prev_cursor: CursorIcon::Default,
+        }
+    }
+
+    pub fn begin_frame(&mut self) {
+        self.commands.clear();
+        self.clip_rects = [[0.0; 4]; MAX_CLIP_RECTS];
+        self.clip_count = 0;
+        self.xforms = [[0.0; 4]; MAX_XFORMS];
+        self.xform_count = 0;
+    }
+
+    /// ARC-style retained platform state diff: returns `Some(current)` only when the requested
+    /// cursor shape changed since the previous frame.
+    pub fn diff_cursor(&mut self, current: CursorIcon) -> Option<CursorIcon> {
+        if current != self.prev_cursor {
+            self.prev_cursor = current;
+            Some(current)
+        } else {
+            None
+        }
+    }
+
+    pub fn current_cursor(&self) -> CursorIcon {
+        self.prev_cursor
+    }
+
+    pub fn invalidate(&mut self) {
+        self.tiler.invalidate();
+    }
+
+    pub fn is_invalidated(&self) -> bool {
+        self.tiler.is_invalidated()
+    }
+
+    pub fn total_tiles(&self) -> u32 {
+        self.tiler.total_tiles()
+    }
+
+    pub fn command_count(&self) -> u32 {
+        self.commands.len() as u32
+    }
+
+    /// Returns a hidden frame payload and marks the tile cache dirty for the next visible frame.
+    pub fn commit_hidden(&mut self, width_px: u32, height_px: u32) -> (GpuFrameData, TileStats) {
+        self.tiler.invalidate();
+        (
+            GpuFrameData {
+                width_px,
+                height_px,
+                visible: false,
+                commands: Vec::new(),
+                clip_rects: [[0.0; 4]; MAX_CLIP_RECTS],
+                xforms: [[0.0; 4]; MAX_XFORMS],
+                dirty_tiles: Vec::new(),
+                tile_cmd_indices: Vec::new(),
+                glyph_curves_version: 0,
+                glyph_curves: None,
+                icon_atlas: None,
+                image_atlas: None,
+            },
+            TileStats::default(),
+        )
+    }
+
+    /// Returns a visible zero-dirty-tile frame payload when the caller skipped layout on an idle frame.
+    pub fn commit_unchanged(&self, width_px: u32, height_px: u32) -> (GpuFrameData, TileStats) {
+        (
+            GpuFrameData {
+                width_px,
+                height_px,
+                visible: true,
+                commands: Vec::new(),
+                clip_rects: self.clip_rects,
+                xforms: self.xforms,
+                dirty_tiles: Vec::new(),
+                tile_cmd_indices: Vec::new(),
+                glyph_curves_version: 0,
+                glyph_curves: None,
+                icon_atlas: None,
+                image_atlas: None,
+            },
+            TileStats {
+                total_tiles: self.tiler.total_tiles(),
+                dirty_tiles: 0,
+                command_count: self.commands.len() as u32,
+            },
+        )
+    }
+
+    /// Bins recorded commands into 16x16 tiles and packages any pending atlas/glyph uploads.
+    pub fn commit(
+        &mut self,
+        width_px: u32,
+        height_px: u32,
+        glyphs: &mut GlyphAtlas,
+        icon_atlas: Option<AtlasUpload>,
+        image_atlas: Option<AtlasUpload>,
+    ) -> (GpuFrameData, TileStats) {
+        let stats = self.tiler.bin(
+            width_px,
+            height_px,
+            &self.commands,
+            &self.clip_rects[..self.clip_count],
+            &self.xforms[..self.xform_count],
+        );
+
+        let (glyph_curves_version, glyph_curves) = match glyphs.take_curve_upload() {
+            Some((v, curves)) => (v, Some(curves)),
+            None => (0, None),
+        };
+
+        let no_dirty = self.tiler.dirty_tiles().is_empty();
+        let frame = GpuFrameData {
+            width_px,
+            height_px,
+            visible: true,
+            commands: if no_dirty {
+                Vec::new()
+            } else {
+                self.commands.clone()
+            },
+            clip_rects: self.clip_rects,
+            xforms: self.xforms,
+            dirty_tiles: self.tiler.dirty_tiles().to_vec(),
+            tile_cmd_indices: if no_dirty {
+                Vec::new()
+            } else {
+                self.tiler.tile_cmd_indices().to_vec()
+            },
+            glyph_curves_version,
+            glyph_curves,
+            icon_atlas,
+            image_atlas,
+        };
+        (frame, stats)
+    }
+}
+
+#[derive(Clone, Copy, Debug)]
+struct CachedStampEntry {
+    start: u32,
+    count: u32,
+    last_gen: u64,
+}
+
+/// Single-frame touch-retained cache of translation-invariant `GpuCommand` slices backed by a flat
+/// command pool.
+///
+/// Built for expensive repeated sub-widgets (such as vector cards or dense list rows) whose
+/// internal layout depends only on a compact key `K` and can be replayed at any screen offset,
+/// clip scissor, and rotation transform without re-running Taffy layout.
+pub struct CommandStampCache<K> {
+    entries: HashMap<K, CachedStampEntry>,
+    cmd_pool: Vec<GpuCommand>,
+    scratch: Vec<GpuCommand>,
+    frame_gen: u64,
+    hits: u64,
+    misses: u64,
+}
+
+impl<K> Default for CommandStampCache<K> {
+    fn default() -> Self {
+        Self {
+            entries: HashMap::with_capacity(64),
+            cmd_pool: Vec::with_capacity(2048),
+            scratch: Vec::with_capacity(128),
+            frame_gen: 0,
+            hits: 0,
+            misses: 0,
+        }
+    }
+}
+
+impl<K: Eq + Hash> CommandStampCache<K> {
+    pub fn begin_frame(&mut self) {
+        self.frame_gen = self.frame_gen.wrapping_add(1);
+    }
+
+    pub fn end_frame(&mut self) {
+        let frame_gen = self.frame_gen;
+        let stale = self.entries.values().any(|e| e.last_gen != frame_gen);
+        if !stale {
+            return;
+        }
+        self.entries.retain(|_, e| e.last_gen == frame_gen);
+        if self.entries.is_empty() {
+            self.cmd_pool.clear();
+            return;
+        }
+        self.scratch.clear();
+        for entry in self.entries.values_mut() {
+            let old_start = entry.start as usize;
+            let old_end = old_start + entry.count as usize;
+            let new_start = self.scratch.len() as u32;
+            self.scratch
+                .extend_from_slice(&self.cmd_pool[old_start..old_end]);
+            entry.start = new_start;
+        }
+        std::mem::swap(&mut self.cmd_pool, &mut self.scratch);
+    }
+
+    pub fn clear(&mut self) {
+        self.entries.clear();
+        self.cmd_pool.clear();
+    }
+
+    /// Returns `(hits, misses, cached_entry_count)`.
+    pub fn stats(&self) -> (u64, u64, usize) {
+        (self.hits, self.misses, self.entries.len())
+    }
+
+    /// Replays a cached local-origin command slice into `out` translated by `offset_px` with the
+    /// requested `clip_index` and `xform_index`, or builds and caches it on miss.
+    pub fn stamp_or_build(
+        &mut self,
+        key: K,
+        out: &mut Vec<GpuCommand>,
+        offset_px: [f32; 2],
+        clip_index: u8,
+        xform_index: u8,
+        build: impl FnOnce(&mut Vec<GpuCommand>),
+    ) {
+        self.stamp_scaled_or_build(key, out, 1.0, offset_px, clip_index, xform_index, build);
+    }
+
+    /// Replays a cached canonical-scale local-origin command slice into `out` uniformly scaled by
+    /// `scale` and translated by `offset_px`, or builds and caches it on miss.
+    #[allow(clippy::too_many_arguments)]
+    pub fn stamp_scaled_or_build(
+        &mut self,
+        key: K,
+        out: &mut Vec<GpuCommand>,
+        scale: f32,
+        offset_px: [f32; 2],
+        clip_index: u8,
+        xform_index: u8,
+        build: impl FnOnce(&mut Vec<GpuCommand>),
+    ) {
+        let [dx, dy] = offset_px;
+        if let Some(entry) = self.entries.get_mut(&key) {
+            let start = entry.start as usize;
+            let end = start + entry.count as usize;
+            debug_assert!(end <= self.cmd_pool.len());
+            entry.last_gen = self.frame_gen;
+            self.hits += 1;
+            out.reserve(entry.count as usize);
+            for &cmd in &self.cmd_pool[start..end] {
+                out.push(
+                    cmd.transformed(scale, dx, dy)
+                        .with_clip(clip_index)
+                        .with_xform(xform_index),
+                );
+            }
+            return;
+        }
+
+        if self.entries.len() >= MAX_STAMP_CACHE_ENTRIES {
+            self.entries.clear();
+            self.cmd_pool.clear();
+        }
+        self.misses += 1;
+        self.scratch.clear();
+        build(&mut self.scratch);
+        let start = self.cmd_pool.len() as u32;
+        let count = self.scratch.len() as u32;
+        self.cmd_pool.extend_from_slice(&self.scratch);
+        out.reserve(self.scratch.len());
+        for &cmd in &self.scratch {
+            out.push(
+                cmd.transformed(scale, dx, dy)
+                    .with_clip(clip_index)
+                    .with_xform(xform_index),
+            );
+        }
+        self.entries.insert(
+            key,
+            CachedStampEntry {
+                start,
+                count,
+                last_gen: self.frame_gen,
+            },
+        );
+    }
+}
