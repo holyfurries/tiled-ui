@@ -60,10 +60,34 @@ impl Color {
         self
     }
 
+    /// Returns the alpha channel (`0.0..=1.0`).
+    #[inline]
+    pub const fn alpha(self) -> f32 {
+        self.0[3]
+    }
+
+    /// Linearly interpolates each RGBA channel toward `other` by `t` (`0.0` = `self`, `1.0` = `other`).
+    #[inline]
+    pub const fn mix(self, other: Self, t: f32) -> Self {
+        Self([
+            self.0[0] + (other.0[0] - self.0[0]) * t,
+            self.0[1] + (other.0[1] - self.0[1]) * t,
+            self.0[2] + (other.0[2] - self.0[2]) * t,
+            self.0[3] + (other.0[3] - self.0[3]) * t,
+        ])
+    }
+
     /// Returns the underlying linear RGBA `[r, g, b, a]` array.
     #[inline]
     pub const fn to_linear(self) -> [f32; 4] {
         self.0
+    }
+}
+
+impl Default for Color {
+    #[inline]
+    fn default() -> Self {
+        Self::TRANSPARENT
     }
 }
 

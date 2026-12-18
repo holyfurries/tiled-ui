@@ -2,10 +2,11 @@ use std::collections::HashSet;
 
 use proptest::prelude::*;
 use tiled_ui::{
-    CommandStampCache, CursorIcon, FocusState, GlyphAtlas, GpuCommand, GpuFrameData, KIND_CIRCLE,
-    KIND_GLYPH, KIND_ICON, KIND_IMAGE, KIND_ROTATED_RECT, KIND_ROUNDED_RECT, KIND_SOFT_SHADOW,
-    MAX_CLIP_RECTS, MAX_XFORMS, MotionStore, TILE_SIZE, TileGrid, TiledCanvas, decode_png_rgba,
-    pack_cmd_flags, pack_linear_as_srgb_rgba8, srgb_u8_to_linear, unpack_cmd_flags,
+    Color, CommandStampCache, CursorIcon, FocusState, GlyphAtlas, GpuCommand, GpuFrameData,
+    KIND_CIRCLE, KIND_GLYPH, KIND_ICON, KIND_IMAGE, KIND_ROTATED_RECT, KIND_ROUNDED_RECT,
+    KIND_SOFT_SHADOW, MAX_CLIP_RECTS, MAX_XFORMS, MotionStore, TILE_SIZE, TileGrid, TiledCanvas,
+    decode_png_rgba, pack_cmd_flags, pack_linear_as_srgb_rgba8, srgb_u8_to_linear,
+    unpack_cmd_flags,
 };
 
 fn arb_kind() -> impl Strategy<Value = u8> {
@@ -360,5 +361,45 @@ proptest! {
         let _ = decode_png_rgba(&bytes);
         let mut atlas = GlyphAtlas::new();
         let _ = atlas.add_font(&bytes);
+    }
+
+    #[test]
+    fn pbt_color_mix_and_command_builders(
+        a in [0.0f32..=1.0, 0.0f32..=1.0, 0.0f32..=1.0, 0.0f32..=1.0],
+        b in [0.0f32..=1.0, 0.0f32..=1.0, 0.0f32..=1.0, 0.0f32..=1.0],
+        t in 0.0f32..=1.0,
+        hw in 4.0f32..200.0,
+        hh in 4.0f32..200.0,
+        radius in 0.0f32..24.0,
+        angle in -std::f32::consts::PI..std::f32::consts::PI,
+        border in 0.5f32..8.0,
+        blur in 1.0f32..24.0,
+        clip in 0u16..1024,
+    ) {
+        let ca = Color::from_linear(a[0], a[1], a[2], a[3]);
+        let cb = Color::from_linear(b[0], b[1], b[2], b[3]);
+        prop_assert_eq!(ca.mix(cb, 0.0), ca);
+        let mixed = ca.mix(cb, t).to_linear();
+        for ch in 0..4 {
+            let lo = a[ch].min(b[ch]) - 1e-6;
+            let hi = a[ch].max(b[ch]) + 1e-6;
+            prop_assert!(mixed[ch] >= lo && mixed[ch] <= hi);
+        }
+
+        let rot = GpuCommand::rotated_rect([100.0, 100.0], [hw, hh], radius, angle, ca)
+            .with_border(border, cb)
+            .with_clip(clip);
+        prop_assert_eq!(rot.kind(), KIND_ROTATED_RECT);
+        prop_assert_eq!(rot.extra, [hw, hh, radius, angle]);
+        prop_assert_eq!(rot.p1, border);
+        prop_assert_eq!(rot.aux_rgba, pack_linear_as_srgb_rgba8(cb.to_linear()));
+        prop_assert_eq!(rot.clip_index(), usize::from(clip));
+
+        let sh = GpuCommand::soft_shadow([100.0, 100.0], [hw, hh], radius, angle, blur, ca)
+            .with_clip(clip);
+        prop_assert_eq!(sh.kind(), KIND_SOFT_SHADOW);
+        prop_assert_eq!(sh.extra, [hw, hh, radius, angle]);
+        prop_assert_eq!(sh.p0, blur);
+        prop_assert_eq!(sh.clip_index(), usize::from(clip));
     }
 }

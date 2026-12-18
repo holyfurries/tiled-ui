@@ -5,7 +5,7 @@ use std::hash::Hash;
 use ab_glyph::{Font, FontArc, GlyphId, OutlineCurve, Point, PxScale, ScaleFont};
 use bytemuck::{Pod, Zeroable};
 
-use crate::color::{linear_to_srgb_u8, srgb_u8_to_linear};
+use crate::color::{Color, linear_to_srgb_u8, srgb_u8_to_linear};
 use crate::tiler::{GpuCommand, KIND_GLYPH, pack_cmd_flags};
 
 pub const DEFAULT_ICON_ATLAS_W: u32 = 256;
@@ -25,11 +25,11 @@ pub struct TextShadow {
     /// Logical `(dx, dy)` offset before multiplying by the active pixel scale.
     pub offset_px: [f32; 2],
     /// Linear RGBA shadow color. Alpha is multiplied by the foreground text's alpha.
-    pub color: [f32; 4],
+    pub color: Color,
 }
 
 impl TextShadow {
-    pub const fn new(dx: f32, dy: f32, color: [f32; 4]) -> Self {
+    pub const fn new(dx: f32, dy: f32, color: Color) -> Self {
         Self {
             offset_px: [dx, dy],
             color,
@@ -51,25 +51,25 @@ pub struct TextEmitOptions {
     pub origin_x_px: f32,
     pub origin_y_px: f32,
     pub size_px: f32,
-    pub color_linear: [f32; 4],
+    pub color: Color,
     pub clip_index: u16,
     pub shadow: Option<TextShadow>,
 }
 
 impl TextEmitOptions {
     #[inline]
-    pub const fn new(
+    pub fn new(
         font_id: FontId,
         origin_px: [f32; 2],
         size_px: f32,
-        color_linear: [f32; 4],
+        color: impl Into<Color>,
     ) -> Self {
         Self {
             font_id,
             origin_x_px: origin_px[0],
             origin_y_px: origin_px[1],
             size_px,
-            color_linear,
+            color: color.into(),
             clip_index: 0,
             shadow: None,
         }
@@ -467,17 +467,13 @@ impl GlyphAtlas {
         let mut pen_x_px = options.origin_x_px;
         let mut prev_glyph: Option<(FontId, GlyphId)> = None;
         let flags = pack_cmd_flags(KIND_GLYPH, options.clip_index, 0, 0);
+        let text_color = options.color.to_linear();
         let shadow_spec = options.shadow.and_then(|shadow| {
-            let shadow_alpha = (options.color_linear[3] * shadow.color[3]).clamp(0.0, 1.0);
+            let shadow_alpha = (options.color.alpha() * shadow.color.alpha()).clamp(0.0, 1.0);
             (shadow_alpha > 0.004).then_some((
                 shadow.offset_px[0],
                 shadow.offset_px[1],
-                [
-                    shadow.color[0],
-                    shadow.color[1],
-                    shadow.color[2],
-                    shadow_alpha,
-                ],
+                shadow.color.with_alpha(shadow_alpha).to_linear(),
             ))
         });
 
@@ -541,7 +537,7 @@ impl GlyphAtlas {
                             glyph_w_px + 2.0,
                             glyph_h_px + 2.0,
                         ],
-                        fill: options.color_linear,
+                        fill: text_color,
                         extra,
                         p0: 0.0,
                         p1: 0.0,

@@ -1,6 +1,8 @@
 use bytemuck::{Pod, Zeroable};
 
-use crate::color::Color;
+use crate::atlas::IconRect;
+use crate::color::{Color, pack_linear_as_srgb_rgba8};
+use crate::layout::rotated_aabb;
 
 pub const TILE_SIZE: u32 = 16;
 pub const MAX_CLIP_RECTS: usize = 1023;
@@ -53,8 +55,8 @@ pub struct GpuCommand {
     pub p0: f32,
     /// Scalar parameter 1 (`border_px`).
     pub p1: f32,
-    /// Packed `u32`: `kind` (bits 0..3), `clip_index` (bits 4..7), `xform_index` (bits 8..12),
-    /// and extra flags (`FLAG_*`, bits 13..31).
+    /// Packed `u32`: `kind` (bits 0..4), `clip_index` (bits 4..14), `xform_index` (bits 14..24),
+    /// and extra flags (`FLAG_*`, bits 24..32).
     pub flags: u32,
     /// Packed sRGB RGBA8 secondary color (`pack_linear_as_srgb_rgba8`) for rotated primitive borders.
     pub aux_rgba: u32,
@@ -91,6 +93,96 @@ impl GpuCommand {
         }
     }
 
+    /// Creates an icon atlas quad command inside `rect_px`.
+    #[inline]
+    pub fn icon(
+        rect_px: [f32; 4],
+        atlas_rect: IconRect,
+        tint: impl Into<Color>,
+        pixel_art: bool,
+    ) -> Self {
+        Self {
+            rect: rect_px,
+            fill: tint.into().to_linear(),
+            extra: [
+                atlas_rect.x as f32,
+                atlas_rect.y as f32,
+                atlas_rect.w as f32,
+                atlas_rect.h as f32,
+            ],
+            p0: if pixel_art { 0.0 } else { 1.0 },
+            p1: 0.0,
+            flags: pack_cmd_flags(KIND_ICON, 0, 0, 0),
+            aux_rgba: 0,
+        }
+    }
+
+    /// Creates a rotated rounded rectangle centered at `center_px` with half-extents
+    /// `half_extents_px`, corner radius `radius_px`, and rotation `angle_rad`.
+    #[inline]
+    pub fn rotated_rect(
+        center_px: [f32; 2],
+        half_extents_px: [f32; 2],
+        radius_px: f32,
+        angle_rad: f32,
+        fill: impl Into<Color>,
+    ) -> Self {
+        let [hw, hh] = half_extents_px;
+        Self {
+            rect: rotated_aabb(center_px, hw, hh, angle_rad, 2.0),
+            fill: fill.into().to_linear(),
+            extra: [hw, hh, radius_px, angle_rad],
+            p0: 0.0,
+            p1: 0.0,
+            flags: pack_cmd_flags(KIND_ROTATED_RECT, 0, 0, 0),
+            aux_rgba: 0,
+        }
+    }
+
+    /// Creates an analytical soft rounded-box shadow centered at `center_px`.
+    #[inline]
+    pub fn soft_shadow(
+        center_px: [f32; 2],
+        half_extents_px: [f32; 2],
+        radius_px: f32,
+        angle_rad: f32,
+        blur_px: f32,
+        color: impl Into<Color>,
+    ) -> Self {
+        let [hw, hh] = half_extents_px;
+        Self {
+            rect: rotated_aabb(center_px, hw, hh, angle_rad, blur_px + 2.0),
+            fill: color.into().to_linear(),
+            extra: [hw, hh, radius_px, angle_rad],
+            p0: blur_px,
+            p1: 0.0,
+            flags: pack_cmd_flags(KIND_SOFT_SHADOW, 0, 0, 0),
+            aux_rgba: 0,
+        }
+    }
+
+    /// Creates a rotated chevron arrowhead centered at `center_px`.
+    #[cfg(feature = "game-primitives")]
+    #[inline]
+    pub fn chevron(
+        center_px: [f32; 2],
+        half_extents_px: [f32; 2],
+        stroke_px: f32,
+        angle_rad: f32,
+        fill: impl Into<Color>,
+    ) -> Self {
+        let [hw, hh] = half_extents_px;
+        Self {
+            rect: rotated_aabb(center_px, hw, hh, angle_rad, 2.0),
+            fill: fill.into().to_linear(),
+            extra: [hw, hh, stroke_px, angle_rad],
+            p0: 0.0,
+            p1: 0.0,
+            flags: pack_cmd_flags(KIND_CHEVRON, 0, 0, 0),
+            aux_rgba: 0,
+        }
+    }
+
     /// Sets the corner radius in physical pixels (for [`KIND_ROUNDED_RECT`]).
     #[inline]
     pub const fn with_radius(mut self, radius_px: f32) -> Self {
@@ -99,10 +191,25 @@ impl GpuCommand {
     }
 
     /// Sets the border width in physical pixels and border color.
+    ///
+    /// For [`KIND_ROTATED_RECT`], packs the border color into `aux_rgba` so `extra` keeps the
+    /// rotated box geometry intact.
     #[inline]
     pub fn with_border(mut self, border_px: f32, border_color: impl Into<Color>) -> Self {
+        let color = border_color.into().to_linear();
         self.p1 = border_px;
-        self.extra = border_color.into().to_linear();
+        if self.kind() == KIND_ROTATED_RECT {
+            self.aux_rgba = pack_linear_as_srgb_rgba8(color);
+        } else {
+            self.extra = color;
+        }
+        self
+    }
+
+    /// Packs a secondary outline/border color into `aux_rgba` (used by rotated primitives).
+    #[inline]
+    pub fn with_outline(mut self, color: impl Into<Color>) -> Self {
+        self.aux_rgba = pack_linear_as_srgb_rgba8(color.into().to_linear());
         self
     }
 

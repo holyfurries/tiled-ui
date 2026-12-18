@@ -3,13 +3,13 @@ use std::hash::Hash;
 
 use taffy::prelude::*;
 
-use crate::atlas::{FontId, GlyphAtlas, IconAtlas, TextLayoutCache, TextShadow};
-use crate::color::WHITE;
+use crate::atlas::{FontId, GlyphAtlas, IconAtlas, TextEmitOptions, TextLayoutCache, TextShadow};
+use crate::color::Color;
 #[cfg(feature = "game-primitives")]
 use crate::tiler::{FLAG_SURFACE_SHADE, KIND_BADGE_SHAPE};
 use crate::tiler::{
-    GpuCommand, KIND_CIRCLE, KIND_ICON, KIND_IMAGE, KIND_ROUNDED_RECT, KIND_SOFT_SHADOW,
-    MAX_CLIP_RECTS, MAX_XFORMS, pack_cmd_flags,
+    GpuCommand, KIND_CIRCLE, KIND_IMAGE, KIND_ROUNDED_RECT, MAX_CLIP_RECTS, MAX_XFORMS,
+    pack_cmd_flags,
 };
 
 /// Platform-agnostic mouse cursor hint requested by interactive UI elements.
@@ -281,13 +281,13 @@ impl<K: Copy + Eq> MotionStore<K> {
 pub struct BoxShadow {
     pub blur: f32,
     pub offset_y: f32,
-    pub color: [f32; 4],
-    pub hover_rim: Option<[f32; 4]>,
+    pub color: Color,
+    pub hover_rim: Option<Color>,
     pub hover_rim_px: f32,
 }
 
 impl BoxShadow {
-    pub const fn new(blur: f32, offset_y: f32, color: [f32; 4]) -> Self {
+    pub const fn new(blur: f32, offset_y: f32, color: Color) -> Self {
         Self {
             blur,
             offset_y,
@@ -298,18 +298,18 @@ impl BoxShadow {
     }
 
     pub const fn panel() -> Self {
-        Self::new(14.0, 6.0, [0.0, 0.0, 0.0, 0.42])
+        Self::new(14.0, 6.0, Color::BLACK.with_alpha(0.42))
     }
 
     pub const fn button() -> Self {
-        Self::new(6.0, 2.0, [0.0, 0.0, 0.0, 0.30])
+        Self::new(6.0, 2.0, Color::BLACK.with_alpha(0.30))
     }
 
     pub const fn with_hover_rim(
         blur: f32,
         offset_y: f32,
-        color: [f32; 4],
-        hover_rim: [f32; 4],
+        color: Color,
+        hover_rim: Color,
         hover_rim_px: f32,
     ) -> Self {
         Self {
@@ -344,29 +344,29 @@ impl BadgeShape {
 
 #[derive(Clone, Copy, Debug)]
 pub struct ScrollbarTheme {
-    pub track: [f32; 4],
-    pub thumb: [f32; 4],
+    pub track: Color,
+    pub thumb: Color,
 }
 
 impl Default for ScrollbarTheme {
     fn default() -> Self {
         Self {
-            track: [0.3, 0.3, 0.3, 0.25],
-            thumb: [0.85, 0.85, 0.85, 0.72],
+            track: Color::from_linear(0.3, 0.3, 0.3, 0.25),
+            thumb: Color::from_linear(0.85, 0.85, 0.85, 0.72),
         }
     }
 }
 
 #[derive(Clone)]
 pub struct BoxProps<A, H, M> {
-    pub fill: Option<[f32; 4]>,
-    pub hover_fill: Option<[f32; 4]>,
-    pub press_fill: Option<[f32; 4]>,
+    pub fill: Option<Color>,
+    pub hover_fill: Option<Color>,
+    pub press_fill: Option<Color>,
     pub radius: f32,
     pub border: f32,
-    pub border_color: [f32; 4],
-    pub hover_border_color: Option<[f32; 4]>,
-    pub focus_border_color: Option<[f32; 4]>,
+    pub border_color: Color,
+    pub hover_border_color: Option<Color>,
+    pub focus_border_color: Option<Color>,
     pub is_circle: bool,
     #[cfg(feature = "game-primitives")]
     pub badge_shape: Option<BadgeShape>,
@@ -408,7 +408,7 @@ impl<A, H, M> Default for BoxProps<A, H, M> {
             press_fill: None,
             radius: 0.0,
             border: 0.0,
-            border_color: [0.0; 4],
+            border_color: Color::TRANSPARENT,
             hover_border_color: None,
             focus_border_color: None,
             is_circle: false,
@@ -443,19 +443,24 @@ impl<A, H, M> BoxProps<A, H, M> {
         Self::default()
     }
 
-    pub fn fill(color: [f32; 4]) -> Self {
+    pub fn fill(color: impl Into<Color>) -> Self {
         Self {
-            fill: Some(color),
+            fill: Some(color.into()),
             ..Self::default()
         }
     }
 
-    pub fn panel(fill: [f32; 4], radius: f32, border: f32, border_color: [f32; 4]) -> Self {
+    pub fn panel(
+        fill: impl Into<Color>,
+        radius: f32,
+        border: f32,
+        border_color: impl Into<Color>,
+    ) -> Self {
         Self {
-            fill: Some(fill),
+            fill: Some(fill.into()),
             radius,
             border,
-            border_color,
+            border_color: border_color.into(),
             shadow: Some(BoxShadow::panel()),
             is_panel: true,
             ..Self::default()
@@ -474,7 +479,7 @@ pub struct TextProps {
     pub content: String,
     pub font: FontId,
     pub size: f32,
-    pub color: [f32; 4],
+    pub color: Color,
     pub centered: bool,
     pub shadow: Option<TextShadow>,
 }
@@ -494,7 +499,7 @@ pub enum Widget<A, H, M, I, C = ()> {
     Icon {
         id: I,
         size: f32,
-        tint: [f32; 4],
+        tint: Color,
         pixel_art: bool,
     },
     Custom(C),
@@ -784,7 +789,7 @@ impl<'a, A, H, M, I, C> Ui<'a, A, H, M, I, C> {
         font: FontId,
         content: impl Into<String>,
         size: f32,
-        color: [f32; 4],
+        color: impl Into<Color>,
         centered: bool,
         shadow: Option<TextShadow>,
     ) {
@@ -794,7 +799,7 @@ impl<'a, A, H, M, I, C> Ui<'a, A, H, M, I, C> {
                 content: content.into(),
                 font,
                 size,
-                color,
+                color: color.into(),
                 centered,
                 shadow,
             },
@@ -809,7 +814,7 @@ impl<'a, A, H, M, I, C> Ui<'a, A, H, M, I, C> {
         self.attach(id);
     }
 
-    pub fn icon_styled(&mut self, id: I, size: f32, tint: [f32; 4], pixel_art: bool) {
+    pub fn icon_styled(&mut self, id: I, size: f32, tint: impl Into<Color>, pixel_art: bool) {
         let node = self
             .tree
             .new_leaf_with_context(
@@ -821,7 +826,7 @@ impl<'a, A, H, M, I, C> Ui<'a, A, H, M, I, C> {
                 Widget::Icon {
                     id,
                     size,
-                    tint,
+                    tint: tint.into(),
                     pixel_art,
                 },
             )
@@ -1214,25 +1219,19 @@ fn emit_node<A, H, M, I, C>(
                 {
                     let rim = sh.hover_rim_px * hover_t;
                     let s = pass.scale;
-                    pass.commands.push(GpuCommand {
-                        rect: [
-                            (draw_rect.x - rim) * s,
-                            (draw_rect.y - rim) * s,
-                            (draw_rect.w + rim * 2.0) * s,
-                            (draw_rect.h + rim * 2.0) * s,
-                        ],
-                        fill: [
-                            rim_color[0],
-                            rim_color[1],
-                            rim_color[2],
-                            rim_color[3] * hover_t,
-                        ],
-                        extra: [0.0; 4],
-                        p0: (shadow_radius + rim) * s,
-                        p1: 0.0,
-                        flags: pack_cmd_flags(KIND_ROUNDED_RECT, state.clip_index, 0, 0),
-                        aux_rgba: 0,
-                    });
+                    pass.commands.push(
+                        GpuCommand::rounded_rect(
+                            [
+                                (draw_rect.x - rim) * s,
+                                (draw_rect.y - rim) * s,
+                                (draw_rect.w + rim * 2.0) * s,
+                                (draw_rect.h + rim * 2.0) * s,
+                            ],
+                            rim_color.with_alpha(rim_color.alpha() * hover_t),
+                        )
+                        .with_radius((shadow_radius + rim) * s)
+                        .with_clip(state.clip_index),
+                    );
                 }
             }
             let fill = if pressed {
@@ -1262,7 +1261,7 @@ fn emit_node<A, H, M, I, C>(
                         draw_rect.w * s,
                         draw_rect.h * s,
                     ],
-                    fill: WHITE,
+                    fill: Color::WHITE.to_linear(),
                     extra: uv,
                     p0: 0.0,
                     p1: 0.0,
@@ -1280,8 +1279,8 @@ fn emit_node<A, H, M, I, C>(
                             draw_rect.w * s,
                             draw_rect.h * s,
                         ],
-                        fill: fill.unwrap_or([0.0; 4]),
-                        extra: border_color,
+                        fill: fill.unwrap_or(Color::TRANSPARENT).to_linear(),
+                        extra: border_color.to_linear(),
                         p0: shape.encode_p0(),
                         p1: props.border * motion_scale * s,
                         flags: pack_cmd_flags(KIND_BADGE_SHAPE, state.clip_index, 0, 0),
@@ -1316,8 +1315,8 @@ fn emit_node<A, H, M, I, C>(
                             draw_rect.w * s,
                             draw_rect.h * s,
                         ],
-                        fill: fill.unwrap_or([0.0; 4]),
-                        extra: border_color,
+                        fill: fill.unwrap_or(Color::TRANSPARENT).to_linear(),
+                        extra: border_color.to_linear(),
                         p0: props.radius * motion_scale * s,
                         p1: props.border * motion_scale * s,
                         flags: pack_cmd_flags(kind, state.clip_index, 0, extra_bits),
@@ -1487,25 +1486,22 @@ fn emit_node<A, H, M, I, C>(
                 let s = pass.scale;
                 let bar_w = 4.0;
                 let bar_x = rect.x + rect.w - bar_w - 2.0;
-                let sb_flags = pack_cmd_flags(KIND_ROUNDED_RECT, state.clip_index, 0, 0);
-                pass.commands.push(GpuCommand {
-                    rect: [bar_x * s, rect.y * s, bar_w * s, rect.h * s],
-                    fill: pass.scrollbar_theme.track,
-                    extra: [0.0; 4],
-                    p0: 2.0 * s,
-                    p1: 0.0,
-                    flags: sb_flags,
-                    aux_rgba: 0,
-                });
-                pass.commands.push(GpuCommand {
-                    rect: [bar_x * s, (rect.y + thumb_y) * s, bar_w * s, thumb_h * s],
-                    fill: pass.scrollbar_theme.thumb,
-                    extra: [0.0; 4],
-                    p0: 2.0 * s,
-                    p1: 0.0,
-                    flags: sb_flags,
-                    aux_rgba: 0,
-                });
+                pass.commands.push(
+                    GpuCommand::rounded_rect(
+                        [bar_x * s, rect.y * s, bar_w * s, rect.h * s],
+                        pass.scrollbar_theme.track,
+                    )
+                    .with_radius(2.0 * s)
+                    .with_clip(state.clip_index),
+                );
+                pass.commands.push(
+                    GpuCommand::rounded_rect(
+                        [bar_x * s, (rect.y + thumb_y) * s, bar_w * s, thumb_h * s],
+                        pass.scrollbar_theme.thumb,
+                    )
+                    .with_radius(2.0 * s)
+                    .with_clip(state.clip_index),
+                );
             }
         }
         Widget::Text(text) => {
@@ -1532,19 +1528,12 @@ fn emit_node<A, H, M, I, C>(
                 } else {
                     rect.x
                 };
-                pass.glyphs.emit_text(
-                    pass.commands,
-                    slice,
-                    crate::atlas::TextEmitOptions {
-                        font_id: text.font,
-                        origin_x_px: x * s,
-                        origin_y_px: y * s,
-                        size_px: font_px,
-                        color_linear: text.color,
-                        clip_index: state.clip_index,
-                        shadow: scaled_shadow,
-                    },
-                );
+                let mut opts = TextEmitOptions::new(text.font, [x * s, y * s], font_px, text.color)
+                    .with_clip(state.clip_index);
+                if let Some(shadow) = scaled_shadow {
+                    opts = opts.with_shadow(shadow);
+                }
+                pass.glyphs.emit_text(pass.commands, slice, opts);
                 y += line_h + 2.0 * state.child_scale;
             }
         }
@@ -1559,16 +1548,15 @@ fn emit_node<A, H, M, I, C>(
             };
             let s = pass.scale;
             let draw_sz = size * state.child_scale;
-            let filter_mode = if *pixel_art { 0.0 } else { 1.0 };
-            pass.commands.push(GpuCommand {
-                rect: [rect.x * s, rect.y * s, draw_sz * s, draw_sz * s],
-                fill: *tint,
-                extra: [ir.x as f32, ir.y as f32, ir.w as f32, ir.h as f32],
-                p0: filter_mode,
-                p1: 0.0,
-                flags: pack_cmd_flags(KIND_ICON, state.clip_index, 0, 0),
-                aux_rgba: 0,
-            });
+            pass.commands.push(
+                GpuCommand::icon(
+                    [rect.x * s, rect.y * s, draw_sz * s, draw_sz * s],
+                    ir,
+                    *tint,
+                    *pixel_art,
+                )
+                .with_clip(state.clip_index),
+            );
         }
         Widget::Custom(custom) => {
             emit_custom(
@@ -1592,7 +1580,7 @@ pub struct SoftShadowOptions {
     pub radius: f32,
     pub blur: f32,
     pub offset_y: f32,
-    pub color: [f32; 4],
+    pub color: Color,
     pub clip_index: u16,
     pub scale: f32,
     pub viewport_logical: [f32; 2],
@@ -1609,7 +1597,7 @@ pub fn emit_soft_shadow(commands: &mut Vec<GpuCommand>, options: SoftShadowOptio
         scale,
         viewport_logical: vp_logical,
     } = options;
-    if color[3] <= 0.004 || blur <= 0.0 || rect.w <= 0.0 || rect.h <= 0.0 {
+    if color.alpha() <= 0.004 || blur <= 0.0 || rect.w <= 0.0 || rect.h <= 0.0 {
         return;
     }
     let hw = rect.w * 0.5;
@@ -1628,24 +1616,17 @@ pub fn emit_soft_shadow(commands: &mut Vec<GpuCommand>, options: SoftShadowOptio
     if eff_blur < 1.25 {
         return;
     }
-    let blur_px = eff_blur * scale;
-    let pad_px = blur_px + 2.0;
-    let hw_px = hw * scale;
-    let hh_px = hh * scale;
-    commands.push(GpuCommand {
-        rect: [
-            cx * scale - hw_px - pad_px,
-            cy * scale - hh_px - pad_px,
-            (hw_px + pad_px) * 2.0,
-            (hh_px + pad_px) * 2.0,
-        ],
-        fill: color,
-        extra: [hw_px, hh_px, radius * scale, 0.0],
-        p0: blur_px,
-        p1: 0.0,
-        flags: pack_cmd_flags(KIND_SOFT_SHADOW, clip_index, 0, 0),
-        aux_rgba: 0,
-    });
+    commands.push(
+        GpuCommand::soft_shadow(
+            [cx * scale, cy * scale],
+            [hw * scale, hh * scale],
+            radius * scale,
+            0.0,
+            eff_blur * scale,
+            color,
+        )
+        .with_clip(clip_index),
+    );
 }
 
 pub fn rotated_aabb(
