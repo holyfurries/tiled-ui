@@ -5,8 +5,6 @@ immediate-mode Taffy UI renderer over `wgpu`, inspired by **Blick**
 (*Compute-Driven Rendering for Immediate UI*) and **ARC** (*A New ImGUI
 Library*).
 
-Shared across Holy Furries Studio projects (`crowns-adrift`, `inc`).
-
 ## Architecture
 
 - **16×16 Compute Tile Renderer (`src/shaders/tile_paint.wgsl`, `src/gpu.rs`):**
