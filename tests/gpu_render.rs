@@ -1,4 +1,4 @@
-use tiled_ui::{GlyphAtlas, GpuCommand, GpuFrameData, TiledCanvas, TiledGpuRenderer};
+use tiled_ui::{Color, GlyphAtlas, GpuCommand, GpuFrameData, TiledCanvas, TiledGpuRenderer};
 
 /// Headless GPU integration test verifying `TiledGpuRenderer::prepare` and
 /// `TiledGpuRenderer::encode_with_timestamps` execute end-to-end without wgpu validation errors.
@@ -47,15 +47,16 @@ fn headless_wgpu_render_rounded_rect_with_sdf_clip() {
     let mut frame = GpuFrameData::default();
 
     canvas.begin_frame();
-    let xform_idx = canvas.push_xform([32.0, 32.0], 0.25);
-    canvas.with_clip([8.0, 8.0, 48.0, 48.0], 10.0, |canvas, clip_idx| {
-        canvas.draw(
-            GpuCommand::rounded_rect([4.0, 4.0, 56.0, 56.0], [0.2, 0.6, 0.9, 1.0])
-                .with_radius(6.0)
-                .with_border(2.0, [0.0; 4])
-                .with_clip(clip_idx)
-                .with_xform(xform_idx),
-        );
+    canvas.with_xform([32.0, 32.0], 0.25, |canvas, xform_idx| {
+        canvas.with_clip([8.0, 8.0, 48.0, 48.0], 10.0, |canvas, clip_idx| {
+            canvas.draw(
+                GpuCommand::rounded_rect([4.0, 4.0, 56.0, 56.0], Color::from_hex(0x3B9AE6))
+                    .with_radius(6.0)
+                    .with_border(2.0, Color::TRANSPARENT)
+                    .with_clip(clip_idx)
+                    .with_xform(xform_idx),
+            );
+        });
     });
 
     let stats = canvas.commit_into(width, height, &mut glyphs, None, None, &mut frame);

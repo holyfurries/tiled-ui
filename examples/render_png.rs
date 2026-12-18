@@ -7,7 +7,7 @@ use std::io::BufWriter;
 use std::pin::pin;
 use std::task::{Context, Poll, Waker};
 
-use tiled_ui::{GlyphAtlas, GpuCommand, GpuFrameData, TiledCanvas, TiledGpuRenderer};
+use tiled_ui::{Color, GlyphAtlas, GpuCommand, GpuFrameData, TiledCanvas, TiledGpuRenderer};
 
 fn main() {
     let width = 256u32;
@@ -48,9 +48,9 @@ fn main() {
     canvas.begin_frame();
     canvas.with_clip([24.0, 24.0, 208.0, 208.0], 28.0, |canvas, clip| {
         canvas.draw(
-            GpuCommand::rounded_rect([16.0, 16.0, 224.0, 224.0], [0.12, 0.36, 0.72, 1.0])
+            GpuCommand::rounded_rect([16.0, 16.0, 224.0, 224.0], Color::from_hex(0x3B7CE6))
                 .with_radius(24.0)
-                .with_border(4.0, [0.85, 0.90, 1.0, 1.0])
+                .with_border(4.0, Color::from_hex(0xDCE8FF))
                 .with_clip(clip),
         );
     });

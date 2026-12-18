@@ -1,5 +1,7 @@
 use bytemuck::{Pod, Zeroable};
 
+use crate::color::Color;
+
 pub const TILE_SIZE: u32 = 16;
 pub const MAX_CLIP_RECTS: usize = 1023;
 pub const MAX_XFORMS: usize = 1023;
@@ -63,10 +65,10 @@ const _: () = assert!(std::mem::size_of::<GpuCommand>() == 64);
 impl GpuCommand {
     /// Creates an axis-aligned rounded rectangle command with zero radius and no border.
     #[inline]
-    pub const fn rounded_rect(rect_px: [f32; 4], fill_linear: [f32; 4]) -> Self {
+    pub fn rounded_rect(rect_px: [f32; 4], fill: impl Into<Color>) -> Self {
         Self {
             rect: rect_px,
-            fill: fill_linear,
+            fill: fill.into().to_linear(),
             extra: [0.0; 4],
             p0: 0.0,
             p1: 0.0,
@@ -77,10 +79,10 @@ impl GpuCommand {
 
     /// Creates a circle command inscribed in `rect_px`.
     #[inline]
-    pub const fn circle(rect_px: [f32; 4], fill_linear: [f32; 4]) -> Self {
+    pub fn circle(rect_px: [f32; 4], fill: impl Into<Color>) -> Self {
         Self {
             rect: rect_px,
-            fill: fill_linear,
+            fill: fill.into().to_linear(),
             extra: [0.0; 4],
             p0: 0.0,
             p1: 0.0,
@@ -96,11 +98,11 @@ impl GpuCommand {
         self
     }
 
-    /// Sets the border width in physical pixels and linear RGBA border color.
+    /// Sets the border width in physical pixels and border color.
     #[inline]
-    pub const fn with_border(mut self, border_px: f32, border_linear: [f32; 4]) -> Self {
+    pub fn with_border(mut self, border_px: f32, border_color: impl Into<Color>) -> Self {
         self.p1 = border_px;
-        self.extra = border_linear;
+        self.extra = border_color.into().to_linear();
         self
     }
 

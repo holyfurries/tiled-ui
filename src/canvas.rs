@@ -66,6 +66,19 @@ impl TiledCanvas {
         draw_fn(self, clip_index)
     }
 
+    /// Pushes a rotated 2D transform around `center_px` and invokes `draw_fn` with the active
+    /// 1-based transform index.
+    #[inline]
+    pub fn with_xform<R>(
+        &mut self,
+        center_px: [f32; 2],
+        angle_rad: f32,
+        draw_fn: impl FnOnce(&mut Self, u16) -> R,
+    ) -> R {
+        let xform_index = self.push_xform(center_px, angle_rad);
+        draw_fn(self, xform_index)
+    }
+
     /// Appends a clip rect with optional corner radius (`0.0` = sharp scissor) and returns its
     /// 1-based clip index, or `0` if `MAX_CLIP_RECTS` is reached.
     pub fn push_clip(&mut self, rect_px: [f32; 4], corner_radius_px: f32) -> u16 {

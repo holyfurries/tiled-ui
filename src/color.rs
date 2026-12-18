@@ -1,5 +1,88 @@
+/// Linear RGBA color (`[r, g, b, a]` in `0.0..=1.0`), with compile-time sRGB and hex constructors.
+#[repr(transparent)]
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Color(pub [f32; 4]);
+
+impl Color {
+    pub const WHITE: Self = Self([1.0, 1.0, 1.0, 1.0]);
+    pub const BLACK: Self = Self([0.0, 0.0, 0.0, 1.0]);
+    pub const TRANSPARENT: Self = Self([0.0, 0.0, 0.0, 0.0]);
+
+    /// Constructs a color directly from linear RGBA channels.
+    #[inline]
+    pub const fn from_linear(r: f32, g: f32, b: f32, a: f32) -> Self {
+        Self([r, g, b, a])
+    }
+
+    /// Converts an sRGB `[r, g, b, a]` color (each in `0.0..=1.0`) to linear RGBA at compile time.
+    #[inline]
+    pub const fn from_srgb(r: f32, g: f32, b: f32, a: f32) -> Self {
+        Self(srgb_const(r, g, b, a))
+    }
+
+    /// Converts 8-bit sRGB channels (`0..=255`) to linear RGBA at compile time.
+    #[inline]
+    pub const fn from_srgb_u8(r: u8, g: u8, b: u8, a: u8) -> Self {
+        Self(srgb_const(
+            r as f32 / 255.0,
+            g as f32 / 255.0,
+            b as f32 / 255.0,
+            a as f32 / 255.0,
+        ))
+    }
+
+    /// Converts a packed `0xRRGGBB` sRGB hex literal to opaque linear RGBA at compile time.
+    #[inline]
+    pub const fn from_hex(rgb: u32) -> Self {
+        Self::from_srgb_u8(
+            ((rgb >> 16) & 0xFF) as u8,
+            ((rgb >> 8) & 0xFF) as u8,
+            (rgb & 0xFF) as u8,
+            255,
+        )
+    }
+
+    /// Converts a packed `0xRRGGBBAA` sRGB hex literal to linear RGBA at compile time.
+    #[inline]
+    pub const fn from_hex_rgba(rgba: u32) -> Self {
+        Self::from_srgb_u8(
+            ((rgba >> 24) & 0xFF) as u8,
+            ((rgba >> 16) & 0xFF) as u8,
+            ((rgba >> 8) & 0xFF) as u8,
+            (rgba & 0xFF) as u8,
+        )
+    }
+
+    /// Returns this color with its alpha channel replaced by `alpha`.
+    #[inline]
+    pub const fn with_alpha(mut self, alpha: f32) -> Self {
+        self.0[3] = alpha;
+        self
+    }
+
+    /// Returns the underlying linear RGBA `[r, g, b, a]` array.
+    #[inline]
+    pub const fn to_linear(self) -> [f32; 4] {
+        self.0
+    }
+}
+
+impl From<[f32; 4]> for Color {
+    #[inline]
+    fn from(linear: [f32; 4]) -> Self {
+        Self(linear)
+    }
+}
+
+impl From<Color> for [f32; 4] {
+    #[inline]
+    fn from(color: Color) -> Self {
+        color.0
+    }
+}
+
 /// Opaque linear white (`[1.0, 1.0, 1.0, 1.0]`).
-pub const WHITE: [f32; 4] = [1.0, 1.0, 1.0, 1.0];
+pub const WHITE: [f32; 4] = Color::WHITE.0;
 
 const fn srgb_ch(c: f32) -> f32 {
     let c = c as f64;

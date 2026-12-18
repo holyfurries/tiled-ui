@@ -26,7 +26,8 @@ pub use atlas::{
 };
 pub use canvas::{CommandStampCache, StampPlacement, TiledCanvas};
 pub use color::{
-    WHITE, linear_to_srgb_u8, pack_linear_as_srgb_rgba8, srgb_const, srgb_u8_to_linear, with_alpha,
+    Color, WHITE, linear_to_srgb_u8, pack_linear_as_srgb_rgba8, srgb_const, srgb_u8_to_linear,
+    with_alpha,
 };
 pub use gpu::{COMPOSITE_WGSL, GpuFrameData, TILE_PAINT_WGSL, TiledGpuRenderer};
 #[cfg(feature = "game-primitives")]
