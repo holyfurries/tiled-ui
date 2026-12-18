@@ -9,7 +9,6 @@ readme = "README.md"
 description = "Engine-independent 16x16 compute-tiled SDF, GPU Bezier text, and immediate-mode Taffy UI renderer over wgpu"
 keywords = ["gui", "ui", "wgpu", "sdf", "taffy"]
 categories = ["gui", "rendering", "graphics"]
-publish = false
 
 [features]
 default = []
