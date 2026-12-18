@@ -44,7 +44,7 @@ impl TextShadow {
     }
 }
 
-/// Options for emitting a single line of GPU Bezier text via [`GlyphAtlas::emit_text_with_options`].
+/// Options for emitting a single line of GPU Bezier text via [`GlyphAtlas::emit_text`].
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct TextEmitOptions {
     pub font_id: FontId,
@@ -421,7 +421,7 @@ impl GlyphAtlas {
         max_w
     }
 
-    pub fn emit_text_with_options(
+    pub fn emit_text(
         &mut self,
         commands: &mut Vec<GpuCommand>,
         text: &str,
@@ -522,60 +522,6 @@ impl GlyphAtlas {
             prev_glyph = Some((resolved_font, glyph_id));
         }
         pen_x_px - options.origin_x_px
-    }
-
-    #[allow(clippy::too_many_arguments)]
-    pub fn emit_text(
-        &mut self,
-        commands: &mut Vec<GpuCommand>,
-        font_id: FontId,
-        text: &str,
-        origin_x: f32,
-        origin_y: f32,
-        size_px: f32,
-        color_linear: [f32; 4],
-    ) -> f32 {
-        self.emit_text_with_options(
-            commands,
-            text,
-            TextEmitOptions {
-                font_id,
-                origin_x_px: origin_x,
-                origin_y_px: origin_y,
-                size_px,
-                color_linear,
-                clip_index: 0,
-                shadow: None,
-            },
-        )
-    }
-
-    #[allow(clippy::too_many_arguments)]
-    pub fn emit_text_clipped(
-        &mut self,
-        commands: &mut Vec<GpuCommand>,
-        font_id: FontId,
-        text: &str,
-        origin_x: f32,
-        origin_y: f32,
-        size_px: f32,
-        color_linear: [f32; 4],
-        clip_index: u8,
-        shadow: Option<TextShadow>,
-    ) -> f32 {
-        self.emit_text_with_options(
-            commands,
-            text,
-            TextEmitOptions {
-                font_id,
-                origin_x_px: origin_x,
-                origin_y_px: origin_y,
-                size_px,
-                color_linear,
-                clip_index,
-                shadow,
-            },
-        )
     }
 
     fn ensure_glyph(&mut self, font_id: FontId, glyph: GlyphId) -> CurveGlyph {

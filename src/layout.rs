@@ -1503,7 +1503,7 @@ fn emit_node<A, H, M, I, C>(
                 } else {
                     rect.x
                 };
-                pass.glyphs.emit_text_with_options(
+                pass.glyphs.emit_text(
                     pass.commands,
                     slice,
                     crate::atlas::TextEmitOptions {
