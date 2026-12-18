@@ -213,6 +213,7 @@ pub struct TileGrid {
     tile_offsets: Vec<u32>,
     tile_cursor: Vec<u32>,
     cmd_hashes: Vec<u64>,
+    cmd_bounds: Vec<[u32; 4]>,
     dirty_tiles: Vec<GpuTile>,
     tile_cmd_indices: Vec<u32>,
     force_all_dirty: bool,
@@ -280,6 +281,8 @@ impl TileGrid {
                 .iter()
                 .map(|c| hash_command_with_state(c, clip_rects, xforms)),
         );
+        self.cmd_bounds.clear();
+        self.cmd_bounds.resize(commands.len(), [u32::MAX; 4]);
 
         let max_tx = tiles_x.saturating_sub(1);
         let max_ty = tiles_y.saturating_sub(1);
@@ -294,6 +297,7 @@ impl TileGrid {
             else {
                 continue;
             };
+            self.cmd_bounds[cmd_idx] = [tx0, ty0, tx1, ty1];
             let h = self.cmd_hashes[cmd_idx];
             let opaque_boxes = opaque_interior_boxes(cmd, rect);
             for ty in ty0..=ty1 {
@@ -364,15 +368,11 @@ impl TileGrid {
         // skipping clean 64-tile words via `tile_dirty`.
         self.tile_cmd_indices.resize(total_indices as usize, 0);
         if total_indices > 0 {
-            for (cmd_idx, cmd) in commands.iter().enumerate().rev() {
-                let Some(rect) = clipped_rect(cmd, clip_rects, xforms) else {
+            for cmd_idx in (0..commands.len()).rev() {
+                let [tx0, ty0, tx1, ty1] = self.cmd_bounds[cmd_idx];
+                if tx0 == u32::MAX {
                     continue;
-                };
-                let Some((tx0, ty0, tx1, ty1)) =
-                    tile_bounds(rect, width_px, height_px, max_tx, max_ty)
-                else {
-                    continue;
-                };
+                }
                 for ty in ty0..=ty1 {
                     let row = (ty * tiles_x) as usize;
                     let span_start = row + tx0 as usize;

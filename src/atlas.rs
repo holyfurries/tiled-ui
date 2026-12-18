@@ -555,26 +555,25 @@ impl GlyphAtlas {
         }
 
         let norm = |p: Point| -> [f32; 2] { [(p.x - x_min) / width, (y_max - p.y) / height] };
-        let offset = self.curves.len() as u32;
+        let mut raw_curves: Vec<GpuGlyphCurve> = Vec::with_capacity(outline.curves.len());
+        let mut push_quad = |a: [f32; 2], b: [f32; 2], c: [f32; 2]| {
+            let max_x = a[0].max(b[0]).max(c[0]);
+            let max_y = a[1].max(b[1]).max(c[1]);
+            raw_curves.push(GpuGlyphCurve {
+                p01: [a[0], a[1], b[0], b[1]],
+                p2_pad: [c[0], c[1], max_x, max_y],
+            });
+        };
         for curve in outline.curves {
             match curve {
                 OutlineCurve::Line(p0, p1) => {
                     let a = norm(p0);
                     let c = norm(p1);
                     let b = [0.5 * (a[0] + c[0]), 0.5 * (a[1] + c[1])];
-                    self.curves.push(GpuGlyphCurve {
-                        p01: [a[0], a[1], b[0], b[1]],
-                        p2_pad: [c[0], c[1], 0.0, 0.0],
-                    });
+                    push_quad(a, b, c);
                 }
                 OutlineCurve::Quad(p0, p1, p2) => {
-                    let a = norm(p0);
-                    let b = norm(p1);
-                    let c = norm(p2);
-                    self.curves.push(GpuGlyphCurve {
-                        p01: [a[0], a[1], b[0], b[1]],
-                        p2_pad: [c[0], c[1], 0.0, 0.0],
-                    });
+                    push_quad(norm(p0), norm(p1), norm(p2));
                 }
                 OutlineCurve::Cubic(p0, p1, p2, p3) => {
                     // Split cubic at t = 0.5 into two quadratics (only needed for CFF/OTF fonts).
@@ -597,18 +596,61 @@ impl GlyphAtlas {
                         0.75 * (bcd[0] + cd[0]) - 0.25 * (m[0] + d[0]),
                         0.75 * (bcd[1] + cd[1]) - 0.25 * (m[1] + d[1]),
                     ];
-                    self.curves.push(GpuGlyphCurve {
-                        p01: [a[0], a[1], q1[0], q1[1]],
-                        p2_pad: [m[0], m[1], 0.0, 0.0],
-                    });
-                    self.curves.push(GpuGlyphCurve {
-                        p01: [m[0], m[1], q2[0], q2[1]],
-                        p2_pad: [d[0], d[1], 0.0, 0.0],
-                    });
+                    push_quad(a, q1, m);
+                    push_quad(m, q2, d);
                 }
             }
         }
-        let count = self.curves.len() as u32 - offset;
+
+        // Pack 1-slot Slug 4x4 band header followed by descending-max sorted H-band and V-band curves.
+        let offset = self.curves.len() as u32;
+        self.curves.push(GpuGlyphCurve::zeroed());
+
+        let mut h_meta = [0.0f32; 4];
+        let mut v_meta = [0.0f32; 4];
+        let mut band_buf: Vec<GpuGlyphCurve> = Vec::with_capacity(raw_curves.len());
+
+        for band in 0..4usize {
+            let lo = band as f32 * 0.25;
+            let hi = (band + 1) as f32 * 0.25;
+            band_buf.clear();
+            for &c in &raw_curves {
+                let min_y = c.p01[1].min(c.p01[3]).min(c.p2_pad[1]);
+                let max_y = c.p2_pad[3];
+                if max_y > min_y && max_y >= lo && min_y <= hi {
+                    band_buf.push(c);
+                }
+            }
+            band_buf.sort_by(|a, b| b.p2_pad[2].total_cmp(&a.p2_pad[2]));
+            let rel = (self.curves.len() as u32 - offset) & 0xFFFF;
+            let cnt = (band_buf.len() as u32).min(0x7F00);
+            h_meta[band] = f32::from_bits(rel | (cnt << 16));
+            self.curves.extend_from_slice(&band_buf[..cnt as usize]);
+        }
+
+        for band in 0..4usize {
+            let lo = band as f32 * 0.25;
+            let hi = (band + 1) as f32 * 0.25;
+            band_buf.clear();
+            for &c in &raw_curves {
+                let min_x = c.p01[0].min(c.p01[2]).min(c.p2_pad[0]);
+                let max_x = c.p2_pad[2];
+                if max_x > min_x && max_x >= lo && min_x <= hi {
+                    band_buf.push(c);
+                }
+            }
+            band_buf.sort_by(|a, b| b.p2_pad[3].total_cmp(&a.p2_pad[3]));
+            let rel = (self.curves.len() as u32 - offset) & 0xFFFF;
+            let cnt = (band_buf.len() as u32).min(0x7F00);
+            v_meta[band] = f32::from_bits(rel | (cnt << 16));
+            self.curves.extend_from_slice(&band_buf[..cnt as usize]);
+        }
+
+        self.curves[offset as usize] = GpuGlyphCurve {
+            p01: h_meta,
+            p2_pad: v_meta,
+        };
+        let count = raw_curves.len() as u32;
         let entry = CurveGlyph {
             curve_offset: offset,
             curve_count: count,

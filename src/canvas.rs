@@ -16,6 +16,7 @@ pub struct TiledCanvas {
     pub tiler: TileGrid,
     pub commands: Vec<GpuCommand>,
     pub clip_rects: [[f32; 4]; MAX_CLIP_RECTS],
+    pub clip_radii: [f32; MAX_CLIP_RECTS],
     pub clip_count: usize,
     pub xforms: [[f32; 4]; MAX_XFORMS],
     pub xform_count: usize,
@@ -34,6 +35,7 @@ impl TiledCanvas {
             tiler: TileGrid::default(),
             commands: Vec::with_capacity(command_capacity),
             clip_rects: [[0.0; 4]; MAX_CLIP_RECTS],
+            clip_radii: [0.0; MAX_CLIP_RECTS],
             clip_count: 0,
             xforms: [[0.0; 4]; MAX_XFORMS],
             xform_count: 0,
@@ -44,6 +46,7 @@ impl TiledCanvas {
     pub fn begin_frame(&mut self) {
         self.commands.clear();
         self.clip_rects = [[0.0; 4]; MAX_CLIP_RECTS];
+        self.clip_radii = [0.0; MAX_CLIP_RECTS];
         self.clip_count = 0;
         self.xforms = [[0.0; 4]; MAX_XFORMS];
         self.xform_count = 0;
@@ -90,6 +93,7 @@ impl TiledCanvas {
                 visible: false,
                 commands: Vec::new(),
                 clip_rects: [[0.0; 4]; MAX_CLIP_RECTS],
+                clip_radii: [0.0; MAX_CLIP_RECTS],
                 xforms: [[0.0; 4]; MAX_XFORMS],
                 dirty_tiles: Vec::new(),
                 tile_cmd_indices: Vec::new(),
@@ -111,6 +115,7 @@ impl TiledCanvas {
                 visible: true,
                 commands: Vec::new(),
                 clip_rects: self.clip_rects,
+                clip_radii: self.clip_radii,
                 xforms: self.xforms,
                 dirty_tiles: Vec::new(),
                 tile_cmd_indices: Vec::new(),
@@ -136,6 +141,29 @@ impl TiledCanvas {
         icon_atlas: Option<AtlasUpload>,
         image_atlas: Option<AtlasUpload>,
     ) -> (GpuFrameData, TileStats) {
+        let mut frame = GpuFrameData::default();
+        let stats = self.commit_into(
+            width_px,
+            height_px,
+            glyphs,
+            icon_atlas,
+            image_atlas,
+            &mut frame,
+        );
+        (frame, stats)
+    }
+
+    /// Bins recorded commands into 16x16 tiles and writes the result into a caller-reused
+    /// [`GpuFrameData`], avoiding per-frame `Vec` allocations on dirty frames.
+    pub fn commit_into(
+        &mut self,
+        width_px: u32,
+        height_px: u32,
+        glyphs: &mut GlyphAtlas,
+        icon_atlas: Option<AtlasUpload>,
+        image_atlas: Option<AtlasUpload>,
+        out: &mut GpuFrameData,
+    ) -> TileStats {
         let stats = self.tiler.bin(
             width_px,
             height_px,
@@ -150,29 +178,28 @@ impl TiledCanvas {
         };
 
         let no_dirty = self.tiler.dirty_tiles().is_empty();
-        let frame = GpuFrameData {
-            width_px,
-            height_px,
-            visible: true,
-            commands: if no_dirty {
-                Vec::new()
-            } else {
-                self.commands.clone()
-            },
-            clip_rects: self.clip_rects,
-            xforms: self.xforms,
-            dirty_tiles: self.tiler.dirty_tiles().to_vec(),
-            tile_cmd_indices: if no_dirty {
-                Vec::new()
-            } else {
-                self.tiler.tile_cmd_indices().to_vec()
-            },
-            glyph_curves_version,
-            glyph_curves,
-            icon_atlas,
-            image_atlas,
-        };
-        (frame, stats)
+        out.width_px = width_px;
+        out.height_px = height_px;
+        out.visible = true;
+        out.commands.clear();
+        if !no_dirty {
+            out.commands.extend_from_slice(&self.commands);
+        }
+        out.clip_rects = self.clip_rects;
+        out.clip_radii = self.clip_radii;
+        out.xforms = self.xforms;
+        out.dirty_tiles.clear();
+        out.dirty_tiles.extend_from_slice(self.tiler.dirty_tiles());
+        out.tile_cmd_indices.clear();
+        if !no_dirty {
+            out.tile_cmd_indices
+                .extend_from_slice(self.tiler.tile_cmd_indices());
+        }
+        out.glyph_curves_version = glyph_curves_version;
+        out.glyph_curves = glyph_curves;
+        out.icon_atlas = icon_atlas;
+        out.image_atlas = image_atlas;
+        stats
     }
 }
 

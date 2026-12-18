@@ -279,4 +279,94 @@ mod tests {
         assert_eq!(out[0].rect, [6.0, 7.0, 10.0, 10.0]);
         assert_eq!(out[0].clip_index(), 1);
     }
+
+    #[test]
+    fn commit_into_reuses_frame_buffers_and_preserves_clip_radii() {
+        let mut canvas = TiledCanvas::default();
+        let mut glyphs = GlyphAtlas::new();
+        let mut frame = GpuFrameData::default();
+
+        canvas.begin_frame();
+        canvas.clip_rects[0] = [10.0, 10.0, 200.0, 100.0];
+        canvas.clip_radii[0] = 12.0;
+        canvas.clip_count = 1;
+        canvas.commands.push(GpuCommand {
+            rect: [0.0, 0.0, 256.0, 256.0],
+            fill: [0.2, 0.3, 0.4, 1.0],
+            extra: [0.0; 4],
+            p0: 8.0,
+            p1: 0.0,
+            flags: pack_cmd_flags(KIND_ROUNDED_RECT, 1, 0, 0),
+            aux_rgba: 0,
+        });
+        let s1 = canvas.commit_into(256, 256, &mut glyphs, None, None, &mut frame);
+        assert!(s1.dirty_tiles > 0);
+        assert_eq!(frame.clip_radii[0], 12.0);
+        let cmd_ptr = frame.commands.as_ptr();
+
+        // Second identical frame: 0 dirty tiles, buffer capacity preserved.
+        let s2 = canvas.commit_into(256, 256, &mut glyphs, None, None, &mut frame);
+        assert_eq!(s2.dirty_tiles, 0);
+        assert!(frame.commands.is_empty());
+        assert_eq!(frame.commands.as_ptr(), cmd_ptr);
+    }
+
+    #[test]
+    #[ignore]
+    fn bench_tile_grid_bin() {
+        use std::time::Instant;
+
+        let mut grid = TileGrid::default();
+        let mut cmds = Vec::with_capacity(512);
+        cmds.push(GpuCommand {
+            rect: [0.0, 0.0, 1920.0, 1080.0],
+            fill: [0.1, 0.1, 0.12, 1.0],
+            extra: [0.0; 4],
+            p0: 0.0,
+            p1: 0.0,
+            flags: pack_cmd_flags(KIND_ROUNDED_RECT, 0, 0, 0),
+            aux_rgba: 0,
+        });
+        for i in 0..500u32 {
+            let x = ((i * 73) % 1800) as f32;
+            let y = ((i * 41) % 1000) as f32;
+            cmds.push(GpuCommand {
+                rect: [x, y, 96.0, 48.0],
+                fill: [0.3, 0.4, 0.6, 0.9],
+                extra: [0.0; 4],
+                p0: 6.0,
+                p1: 1.0,
+                flags: pack_cmd_flags(KIND_ROUNDED_RECT, 0, 0, 0),
+                aux_rgba: 0,
+            });
+        }
+
+        // Warmup
+        let _ = grid.bin(1920, 1080, &cmds, &[], &[]);
+
+        let iters = 200u32;
+        let t_idle = Instant::now();
+        for _ in 0..iters {
+            let _ = grid.bin(1920, 1080, &cmds, &[], &[]);
+        }
+        let idle_us = t_idle.elapsed().as_secs_f64() * 1e6 / f64::from(iters);
+
+        let t_dirty = Instant::now();
+        for i in 0..iters {
+            cmds[500].rect[0] = (i % 1000) as f32;
+            let _ = grid.bin(1920, 1080, &cmds, &[], &[]);
+        }
+        let partial_us = t_dirty.elapsed().as_secs_f64() * 1e6 / f64::from(iters);
+
+        let t_full = Instant::now();
+        for _ in 0..iters {
+            grid.invalidate();
+            let _ = grid.bin(1920, 1080, &cmds, &[], &[]);
+        }
+        let full_us = t_full.elapsed().as_secs_f64() * 1e6 / f64::from(iters);
+
+        eprintln!(
+            "TileGrid::bin (1920x1080, 501 cmds): idle={idle_us:.1}us, partial={partial_us:.1}us, full={full_us:.1}us"
+        );
+    }
 }

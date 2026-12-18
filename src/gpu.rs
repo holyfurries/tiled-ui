@@ -20,10 +20,11 @@ struct ScreenParams {
     debug_flags: u32,
     _pad: [u32; 3],
     clip_rects: [[f32; 4]; MAX_CLIP_RECTS],
+    clip_radii: [[f32; 4]; MAX_CLIP_RECTS / 4],
     xforms: [[f32; 4]; MAX_XFORMS],
 }
 
-const _: () = assert!(std::mem::size_of::<ScreenParams>() == 416);
+const _: () = assert!(std::mem::size_of::<ScreenParams>() == 448);
 
 /// Snapshot of a tiled UI draw pass ready for GPU upload and compositing.
 #[derive(Clone, Default)]
@@ -33,6 +34,7 @@ pub struct GpuFrameData {
     pub visible: bool,
     pub commands: Vec<GpuCommand>,
     pub clip_rects: [[f32; 4]; MAX_CLIP_RECTS],
+    pub clip_radii: [f32; MAX_CLIP_RECTS],
     pub xforms: [[f32; 4]; MAX_XFORMS],
     pub dirty_tiles: Vec<GpuTile>,
     pub tile_cmd_indices: Vec<u32>,
@@ -72,6 +74,7 @@ pub struct TiledGpuRenderer {
     fallback_image_view: wgpu::TextureView,
     image_tex: Option<wgpu::Texture>,
     image_view: Option<wgpu::TextureView>,
+    image_dims: (u32, u32),
     image_sampler: wgpu::Sampler,
     bound_image_atlas_key: Option<u64>,
 
@@ -80,6 +83,7 @@ pub struct TiledGpuRenderer {
     cache_cap_h: u32,
     cache_tex: wgpu::Texture,
     cache_view: wgpu::TextureView,
+    cache_srgb_view: wgpu::TextureView,
 
     compute_bg: wgpu::BindGroup,
     composite_bg: wgpu::BindGroup,
@@ -228,7 +232,7 @@ impl TiledGpuRenderer {
             ..Default::default()
         });
 
-        let (cache_tex, cache_view) = create_cache_texture(device, 16, 16);
+        let (cache_tex, cache_view, cache_srgb_view) = create_cache_texture(device, 16, 16);
         let compute_bg = create_compute_bg(
             device,
             &compute_bgl,
@@ -244,7 +248,7 @@ impl TiledGpuRenderer {
                 image_sampler: &image_sampler,
             },
         );
-        let composite_bg = create_composite_bg(device, &composite_bgl, &cache_view);
+        let composite_bg = create_composite_bg(device, &composite_bgl, &cache_srgb_view);
 
         Self {
             compute_pipeline,
@@ -271,12 +275,14 @@ impl TiledGpuRenderer {
             fallback_image_view,
             image_tex: None,
             image_view: None,
+            image_dims: (1, 1),
             image_sampler,
             bound_image_atlas_key: None,
             cache_cap_w: 16,
             cache_cap_h: 16,
             cache_tex,
             cache_view,
+            cache_srgb_view,
             compute_bg,
             composite_bg,
         }
@@ -318,10 +324,13 @@ impl TiledGpuRenderer {
         if req_w > self.cache_cap_w || req_h > self.cache_cap_h {
             self.cache_cap_w = self.cache_cap_w.max(req_w);
             self.cache_cap_h = self.cache_cap_h.max(req_h);
-            let (tex, view) = create_cache_texture(device, self.cache_cap_w, self.cache_cap_h);
+            let (tex, view, srgb_view) =
+                create_cache_texture(device, self.cache_cap_w, self.cache_cap_h);
             self.cache_tex = tex;
             self.cache_view = view;
-            self.composite_bg = create_composite_bg(device, &self.composite_bgl, &self.cache_view);
+            self.cache_srgb_view = srgb_view;
+            self.composite_bg =
+                create_composite_bg(device, &self.composite_bgl, &self.cache_srgb_view);
             rebuild_bg = true;
         }
 
@@ -373,6 +382,20 @@ impl TiledGpuRenderer {
             debug_flags,
             _pad: [0; 3],
             clip_rects: frame.clip_rects,
+            clip_radii: [
+                [
+                    frame.clip_radii[0],
+                    frame.clip_radii[1],
+                    frame.clip_radii[2],
+                    frame.clip_radii[3],
+                ],
+                [
+                    frame.clip_radii[4],
+                    frame.clip_radii[5],
+                    frame.clip_radii[6],
+                    frame.clip_radii[7],
+                ],
+            ],
             xforms: frame.xforms,
         };
         queue.write_buffer(&self.screen_buf, 0, bytemuck::bytes_of(&params));
@@ -413,37 +436,44 @@ impl TiledGpuRenderer {
             self.uploaded_glyph_version = frame.glyph_curves_version;
         }
         if let Some(ref upload) = frame.icon_atlas
-            && self.icon_view.is_none()
             && upload.width > 0
             && upload.height > 0
         {
-            let (tex, view) = create_srgb_atlas_texture(
-                device,
-                "tiled_ui_icon_atlas",
-                upload.width,
-                upload.height,
-            );
-            upload_rgba_texture(queue, &tex, upload);
-            self.icon_dims = (upload.width, upload.height);
-            self.icon_tex = Some(tex);
-            self.icon_view = Some(view);
-            grew = true;
+            if self.icon_view.is_none() || self.icon_dims != (upload.width, upload.height) {
+                let (tex, view) = create_srgb_atlas_texture(
+                    device,
+                    "tiled_ui_icon_atlas",
+                    upload.width,
+                    upload.height,
+                );
+                self.icon_dims = (upload.width, upload.height);
+                self.icon_tex = Some(tex);
+                self.icon_view = Some(view);
+                grew = true;
+            }
+            if let Some(ref tex) = self.icon_tex {
+                upload_rgba_texture(queue, tex, upload);
+            }
         }
         if let Some(ref upload) = frame.image_atlas
-            && self.image_view.is_none()
             && upload.width > 0
             && upload.height > 0
         {
-            let (tex, view) = create_srgb_atlas_texture(
-                device,
-                "tiled_ui_image_atlas",
-                upload.width,
-                upload.height,
-            );
-            upload_rgba_texture(queue, &tex, upload);
-            self.image_tex = Some(tex);
-            self.image_view = Some(view);
-            grew = true;
+            if self.image_view.is_none() || self.image_dims != (upload.width, upload.height) {
+                let (tex, view) = create_srgb_atlas_texture(
+                    device,
+                    "tiled_ui_image_atlas",
+                    upload.width,
+                    upload.height,
+                );
+                self.image_dims = (upload.width, upload.height);
+                self.image_tex = Some(tex);
+                self.image_view = Some(view);
+                grew = true;
+            }
+            if let Some(ref tex) = self.image_tex {
+                upload_rgba_texture(queue, tex, upload);
+            }
         }
         grew
     }
@@ -477,10 +507,29 @@ impl TiledGpuRenderer {
         dirty_tile_count: u32,
         visible: bool,
     ) {
+        self.encode_with_timestamps(
+            encoder,
+            color_attachment,
+            dirty_tile_count,
+            visible,
+            None,
+            None,
+        );
+    }
+
+    pub fn encode_with_timestamps<'a>(
+        &'a self,
+        encoder: &mut wgpu::CommandEncoder,
+        color_attachment: wgpu::RenderPassColorAttachment<'a>,
+        dirty_tile_count: u32,
+        visible: bool,
+        compute_timestamps: Option<wgpu::ComputePassTimestampWrites<'a>>,
+        composite_timestamps: Option<wgpu::RenderPassTimestampWrites<'a>>,
+    ) {
         if dirty_tile_count > 0 {
             let mut cpass = encoder.begin_compute_pass(&wgpu::ComputePassDescriptor {
                 label: Some("tiled_ui_tile_paint"),
-                timestamp_writes: None,
+                timestamp_writes: compute_timestamps,
             });
             cpass.set_pipeline(&self.compute_pipeline);
             cpass.set_bind_group(0, &self.compute_bg, &[]);
@@ -492,7 +541,7 @@ impl TiledGpuRenderer {
                 label: Some("tiled_ui_composite"),
                 color_attachments: &[Some(color_attachment)],
                 depth_stencil_attachment: None,
-                timestamp_writes: None,
+                timestamp_writes: composite_timestamps,
                 occlusion_query_set: None,
                 multiview_mask: None,
             });
@@ -623,7 +672,7 @@ fn create_cache_texture(
     device: &wgpu::Device,
     width: u32,
     height: u32,
-) -> (wgpu::Texture, wgpu::TextureView) {
+) -> (wgpu::Texture, wgpu::TextureView, wgpu::TextureView) {
     let tex = device.create_texture(&wgpu::TextureDescriptor {
         label: Some("tiled_ui_cache"),
         size: wgpu::Extent3d {
@@ -636,10 +685,14 @@ fn create_cache_texture(
         dimension: wgpu::TextureDimension::D2,
         format: wgpu::TextureFormat::Rgba8Unorm,
         usage: wgpu::TextureUsages::STORAGE_BINDING | wgpu::TextureUsages::TEXTURE_BINDING,
-        view_formats: &[],
+        view_formats: &[wgpu::TextureFormat::Rgba8UnormSrgb],
     });
-    let view = tex.create_view(&wgpu::TextureViewDescriptor::default());
-    (tex, view)
+    let storage_view = tex.create_view(&wgpu::TextureViewDescriptor::default());
+    let srgb_view = tex.create_view(&wgpu::TextureViewDescriptor {
+        format: Some(wgpu::TextureFormat::Rgba8UnormSrgb),
+        ..Default::default()
+    });
+    (tex, storage_view, srgb_view)
 }
 
 struct ComputeBindings<'a> {

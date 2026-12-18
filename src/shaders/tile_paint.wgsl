@@ -10,6 +10,8 @@ struct ScreenParams {
     _pad2: u32,
     // Up to 8 scissor clip rects (x, y, w, h) in physical pixels; flags bits 4..7 = 1..=8 (0 = none).
     clip_rects: array<vec4<f32>, 8>,
+    // Optional corner radii (px) for each clip rect (0 = sharp scissor, >0 = antialiased rounded-rect SDF clip).
+    clip_radii: array<vec4<f32>, 2>,
     // Up to 16 rotated 2D transforms (center_x_px, center_y_px, cos_angle, sin_angle);
     // flags bits 8..12 = 1..=16 (0 = upright).
     xforms: array<vec4<f32>, 16>,
@@ -101,21 +103,31 @@ fn calc_root_code(y0: f32, y1: f32, y2: f32) -> u32 {
     return (0x2E74u >> (idx * 2u)) & 3u;
 }
 
-fn eval_bezier_glyph(q: vec2<f32>, px_scale: vec2<f32>, offset: u32, count: u32) -> f32 {
+fn eval_bezier_glyph(q: vec2<f32>, px_scale: vec2<f32>, offset: u32, _count: u32) -> f32 {
+    let header = glyph_curves[offset];
+    let h_band = u32(clamp(floor(q.y * 4.0), 0.0, 3.0));
+    let v_band = u32(clamp(floor(q.x * 4.0), 0.0, 3.0));
+    let h_packed = bitcast<u32>(header.p01[h_band]);
+    let v_packed = bitcast<u32>(header.p2_pad[v_band]);
+    let h_start = offset + (h_packed & 0xFFFFu);
+    let h_count = h_packed >> 16u;
+    let v_start = offset + (v_packed & 0xFFFFu);
+    let v_count = v_packed >> 16u;
+
     var h_cov = 0.0;
     var h_w = 0.0;
-    var v_cov = 0.0;
-    var v_w = 0.0;
-
-    for (var i = 0u; i < count; i = i + 1u) {
-        let curve = glyph_curves[offset + i];
+    for (var i = 0u; i < h_count; i = i + 1u) {
+        let curve = glyph_curves[h_start + i];
+        // Curves in each H-band are sorted by descending max_x (p2_pad.z); early-exit once left of q.
+        if ((curve.p2_pad.z - q.x) * px_scale.x <= -0.5) {
+            break;
+        }
         let a = curve.p01.xy - q;
         let b = curve.p01.zw - q;
         let c = curve.p2_pad.xy - q;
 
-        // Horizontal ray (+X) crossing y = 0 (skip curves strictly left of q).
         let h_code = calc_root_code(a.y, b.y, c.y);
-        if (h_code != 0u && max(a.x, max(b.x, c.x)) * px_scale.x > -0.5) {
+        if (h_code != 0u) {
             let disc = b.y * b.y - a.y * c.y;
             if (disc >= 0.0) {
                 let ay = a.y - 2.0 * b.y + c.y;
@@ -145,10 +157,22 @@ fn eval_bezier_glyph(q: vec2<f32>, px_scale: vec2<f32>, offset: u32, count: u32)
                 }
             }
         }
+    }
 
-        // Vertical ray (+Y) crossing x = 0 (skip curves strictly below q).
+    var v_cov = 0.0;
+    var v_w = 0.0;
+    for (var i = 0u; i < v_count; i = i + 1u) {
+        let curve = glyph_curves[v_start + i];
+        // Curves in each V-band are sorted by descending max_y (p2_pad.w); early-exit once below q.
+        if ((curve.p2_pad.w - q.y) * px_scale.y <= -0.5) {
+            break;
+        }
+        let a = curve.p01.xy - q;
+        let b = curve.p01.zw - q;
+        let c = curve.p2_pad.xy - q;
+
         let v_code = calc_root_code(a.x, b.x, c.x);
-        if (v_code != 0u && max(a.y, max(b.y, c.y)) * px_scale.y > -0.5) {
+        if (v_code != 0u) {
             let disc = b.x * b.x - a.x * c.x;
             if (disc >= 0.0) {
                 let ax = a.x - 2.0 * b.x + c.x;
@@ -191,8 +215,11 @@ fn eval_bezier_glyph(q: vec2<f32>, px_scale: vec2<f32>, offset: u32, count: u32)
 
 const CMD_BATCH: u32 = 16u;
 var<workgroup> wg_cmds: array<Command, 16>;
+var<workgroup> wg_rot_cs: array<vec2<f32>, 16>;
 var<workgroup> wg_cmd_count: u32;
 var<workgroup> wg_cmd_offset: u32;
+var<workgroup> wg_any_active: atomic<u32>;
+var<workgroup> wg_keep_going: u32;
 
 @compute @workgroup_size(16, 16, 1)
 fn main(
@@ -218,8 +245,16 @@ fn main(
 
     for (var base = 0u; base < cmd_count; base = base + CMD_BATCH) {
         let batch_len = min(CMD_BATCH, cmd_count - base);
+        if (local_idx == 0u) {
+            atomicStore(&wg_any_active, 0u);
+        }
         if (local_idx < batch_len) {
-            wg_cmds[local_idx] = commands[tile_cmd_indices[cmd_offset + base + local_idx]];
+            let loaded = commands[tile_cmd_indices[cmd_offset + base + local_idx]];
+            wg_cmds[local_idx] = loaded;
+            let k = loaded.flags & 15u;
+            if (k == 4u || k == 7u || k == 8u) {
+                wg_rot_cs[local_idx] = vec2<f32>(cos(loaded.extra.w), sin(loaded.extra.w));
+            }
         }
         workgroupBarrier();
 
@@ -228,10 +263,21 @@ fn main(
                 let cmd = wg_cmds[j];
                 let flags = cmd.flags;
                 let clip_idx = (flags >> 4u) & 15u;
+                var clip_cov = 1.0;
                 if (clip_idx > 0u && clip_idx <= 8u) {
-                    let cr = screen.clip_rects[clip_idx - 1u];
+                    let ci = clip_idx - 1u;
+                    let cr = screen.clip_rects[ci];
                     if (p.x < cr.x || p.y < cr.y || p.x > cr.x + cr.z || p.y > cr.y + cr.w) {
                         continue;
+                    }
+                    let clip_r = screen.clip_radii[ci >> 2u][ci & 3u];
+                    if (clip_r > 0.0) {
+                        let chalf = cr.zw * 0.5;
+                        let cd = sd_rounded_box(p - (cr.xy + chalf), chalf, clip_r);
+                        clip_cov = clamp(0.5 - cd, 0.0, 1.0);
+                        if (clip_cov <= 0.0) {
+                            continue;
+                        }
                     }
                 }
                 let xform_idx = (flags >> 8u) & 31u;
@@ -379,10 +425,9 @@ fn main(
                     // Analytical soft rounded-box shadow or glow (upright or rotated).
                     // rect = tight AABB, extra = (half_w_px, half_h_px, radius_px, angle_rad), p0 = blur_px.
                     let center = cmd.rect.xy + cmd.rect.zw * 0.5;
-                    let rel = p - center;
-                    let ca = cos(cmd.extra.w);
-                    let sa = sin(cmd.extra.w);
-                    let local = vec2<f32>(rel.x * ca + rel.y * sa, -rel.x * sa + rel.y * ca);
+                    let rel = q_px - center;
+                    let cs = wg_rot_cs[j];
+                    let local = vec2<f32>(rel.x * cs.x + rel.y * cs.y, -rel.x * cs.y + rel.y * cs.x);
                     let d = sd_rounded_box(local, cmd.extra.xy, cmd.extra.z);
                     let blur = max(cmd.p0, 1.0);
                     let alpha = 1.0 - smoothstep(-blur * 0.35, blur, d);
@@ -495,10 +540,9 @@ fn main(
                     // rect = tight AABB, extra = (half_w_px, half_h_px, radius_px, angle_rad),
                     // p1 = border_px, aux_rgba = packed sRGB RGBA8 border color.
                     let center = cmd.rect.xy + cmd.rect.zw * 0.5;
-                    let rel = p - center;
-                    let ca = cos(cmd.extra.w);
-                    let sa = sin(cmd.extra.w);
-                    let local = vec2<f32>(rel.x * ca + rel.y * sa, -rel.x * sa + rel.y * ca);
+                    let rel = q_px - center;
+                    let cs = wg_rot_cs[j];
+                    let local = vec2<f32>(rel.x * cs.x + rel.y * cs.y, -rel.x * cs.y + rel.y * cs.x);
                     let d = sd_rounded_box(local, cmd.extra.xy, cmd.extra.z);
                     let alpha = clamp(0.5 - d, 0.0, 1.0);
                     if (alpha > 0.0) {
@@ -517,10 +561,9 @@ fn main(
                     // rect = tight AABB, extra = (half_w_px, half_h_px, stroke_px, angle_rad),
                     // aux_rgba = packed sRGB RGBA8 border color.
                     let center = cmd.rect.xy + cmd.rect.zw * 0.5;
-                    let rel = p - center;
-                    let ca = cos(cmd.extra.w);
-                    let sa = sin(cmd.extra.w);
-                    let local = vec2<f32>(rel.x * ca + rel.y * sa, -rel.x * sa + rel.y * ca);
+                    let rel = q_px - center;
+                    let cs = wg_rot_cs[j];
+                    let local = vec2<f32>(rel.x * cs.x + rel.y * cs.y, -rel.x * cs.y + rel.y * cs.x);
                     let q = vec2<f32>(local.x, abs(local.y));
                     let hw = cmd.extra.x;
                     let hh = cmd.extra.y;
@@ -548,13 +591,23 @@ fn main(
                     }
                 }
 
+                src = src * clip_cov;
                 acc = acc + (1.0 - acc.a) * src;
                 if (acc.a >= 0.996) {
                     break;
                 }
             }
         }
+        if (in_bounds && acc.a < 0.996) {
+            atomicStore(&wg_any_active, 1u);
+        }
         workgroupBarrier();
+        if (local_idx == 0u) {
+            wg_keep_going = atomicLoad(&wg_any_active);
+        }
+        if (workgroupUniformLoad(&wg_keep_going) == 0u) {
+            break;
+        }
     }
 
     if (in_bounds) {
