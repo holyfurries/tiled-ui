@@ -194,6 +194,10 @@ proptest! {
                     prop_assert_eq!(stats.total_tiles, expected_tiles);
                     prop_assert_eq!(stats.dirty_tiles as usize, grid.dirty_tiles().len());
                     prop_assert!(stats.dirty_tiles <= stats.total_tiles);
+                    prop_assert_eq!(stats.dirty_bounds_px.is_some(), !grid.dirty_tiles().is_empty());
+                    if let Some([dx, dy, dw, dh]) = stats.dirty_bounds_px {
+                        prop_assert!(dx + dw <= w && dy + dh <= h);
+                    }
                     let indices = grid.tile_cmd_indices();
                     for tile in grid.dirty_tiles() {
                         let start = tile.cmd_offset as usize;

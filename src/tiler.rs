@@ -372,6 +372,9 @@ pub struct TileStats {
     pub total_tiles: u32,
     pub dirty_tiles: u32,
     pub command_count: u32,
+    /// Tight physical-pixel bounding box `[x, y, width, height]` covering all dirty tiles, or
+    /// `None` when no tiles changed. Suitable for scissored compositing or surface damage rects.
+    pub dirty_bounds_px: Option<[u32; 4]>,
 }
 
 /// 16x16 tile binner and order-sensitive per-tile command hash cache.
@@ -417,6 +420,29 @@ impl TileGrid {
 
     pub fn tile_cmd_indices(&self) -> &[u32] {
         &self.tile_cmd_indices
+    }
+
+    /// Returns the tight physical-pixel bounding box `[x, y, width, height]` covering all dirty
+    /// tiles, clamped to `(width_px, height_px)`, or `None` when no tiles are dirty.
+    pub fn dirty_bounds_px(&self) -> Option<[u32; 4]> {
+        if self.dirty_tiles.is_empty() {
+            return None;
+        }
+        let mut min_tx = u32::MAX;
+        let mut min_ty = u32::MAX;
+        let mut max_tx = 0u32;
+        let mut max_ty = 0u32;
+        for tile in &self.dirty_tiles {
+            min_tx = min_tx.min(tile.tile_x);
+            min_ty = min_ty.min(tile.tile_y);
+            max_tx = max_tx.max(tile.tile_x);
+            max_ty = max_ty.max(tile.tile_y);
+        }
+        let x0 = min_tx * TILE_SIZE;
+        let y0 = min_ty * TILE_SIZE;
+        let x1 = ((max_tx + 1) * TILE_SIZE).min(self.width_px);
+        let y1 = ((max_ty + 1) * TILE_SIZE).min(self.height_px);
+        Some([x0, y0, x1.saturating_sub(x0), y1.saturating_sub(y0)])
     }
 
     pub fn bin(
@@ -590,10 +616,13 @@ impl TileGrid {
             );
         }
 
+        let dirty_bounds_px = self.dirty_bounds_px();
+
         TileStats {
             total_tiles: total as u32,
             dirty_tiles: self.dirty_tiles.len() as u32,
             command_count: commands.len() as u32,
+            dirty_bounds_px,
         }
     }
 }

@@ -1,4 +1,4 @@
-use crate::atlas::{AtlasUpload, GpuGlyphCurve};
+use crate::atlas::{AtlasLayerUpload, AtlasUpload, GpuGlyphCurve};
 use crate::tiler::{GpuCommand, GpuTile};
 
 pub const TILE_PAINT_WGSL: &str = include_str!("shaders/tile_paint.wgsl");
@@ -20,6 +20,7 @@ pub struct GpuFrameData {
     pub glyph_curves: Option<Vec<GpuGlyphCurve>>,
     pub icon_atlas: Option<AtlasUpload>,
     pub image_atlas: Option<AtlasUpload>,
+    pub image_atlas_layers: Vec<AtlasLayerUpload>,
 }
 
 #[cfg(any(feature = "wgpu-30", feature = "wgpu-31"))]
@@ -57,6 +58,16 @@ mod backend {
 
     const _: () = assert!(std::mem::size_of::<GpuClipRect>() == 32);
 
+    /// Options for [`TiledGpuRenderer::encode_with_options`], supporting damage-scissored
+    /// compositing and optional GPU timestamp queries.
+    pub struct EncodeOptions<'a> {
+        pub dirty_tile_count: u32,
+        pub visible: bool,
+        pub damage_rect_px: Option<[u32; 4]>,
+        pub compute_timestamps: Option<wgpu::ComputePassTimestampWrites<'a>>,
+        pub composite_timestamps: Option<wgpu::RenderPassTimestampWrites<'a>>,
+    }
+
     /// Self-contained `wgpu` compute-tiled SDF + GPU Bezier UI renderer.
     pub struct TiledGpuRenderer {
         compute_pipeline: wgpu::ComputePipeline,
@@ -93,6 +104,7 @@ mod backend {
         image_tex: Option<wgpu::Texture>,
         image_view: Option<wgpu::TextureView>,
         image_dims: (u32, u32),
+        image_layers: u32,
         image_sampler: wgpu::Sampler,
         bound_image_atlas_key: Option<u64>,
 
@@ -160,7 +172,7 @@ mod backend {
                         visibility: wgpu::ShaderStages::COMPUTE,
                         ty: wgpu::BindingType::Texture {
                             sample_type: wgpu::TextureSampleType::Float { filterable: true },
-                            view_dimension: wgpu::TextureViewDimension::D2,
+                            view_dimension: wgpu::TextureViewDimension::D2Array,
                             multisampled: false,
                         },
                         count: None,
@@ -252,7 +264,7 @@ mod backend {
             let (fallback_icon_tex, fallback_icon_view) =
                 create_srgb_atlas_texture(device, "tiled_ui_fallback_icon_atlas", 1, 1);
             let (fallback_image_tex, fallback_image_view) =
-                create_srgb_atlas_texture(device, "tiled_ui_fallback_image_atlas", 1, 1);
+                create_srgb_atlas_array_texture(device, "tiled_ui_fallback_image_atlas", 1, 1, 1);
 
             let image_sampler = device.create_sampler(&wgpu::SamplerDescriptor {
                 label: Some("tiled_ui_image_sampler"),
@@ -316,6 +328,7 @@ mod backend {
                 image_tex: None,
                 image_view: None,
                 image_dims: (1, 1),
+                image_layers: 1,
                 image_sampler,
                 bound_image_atlas_key: None,
                 cache_cap_w: 16,
@@ -518,19 +531,62 @@ mod backend {
                 && upload.height > 0
             {
                 if self.image_view.is_none() || self.image_dims != (upload.width, upload.height) {
-                    let (tex, view) = create_srgb_atlas_texture(
+                    let (tex, view) = create_srgb_atlas_array_texture(
                         device,
                         "tiled_ui_image_atlas",
                         upload.width,
                         upload.height,
+                        1,
                     );
                     self.image_dims = (upload.width, upload.height);
+                    self.image_layers = 1;
                     self.image_tex = Some(tex);
                     self.image_view = Some(view);
                     grew = true;
                 }
                 if let Some(ref tex) = self.image_tex {
-                    upload_rgba_texture(queue, tex, upload);
+                    upload_rgba_texture_layer(
+                        queue,
+                        tex,
+                        0,
+                        upload.width,
+                        upload.height,
+                        &upload.pixels,
+                    );
+                }
+            }
+            for upload in &frame.image_atlas_layers {
+                if upload.width == 0 || upload.height == 0 {
+                    continue;
+                }
+                let req_layers = upload.total_layers.max(upload.layer + 1).max(1);
+                if self.image_view.is_none()
+                    || self.image_dims != (upload.width, upload.height)
+                    || req_layers > self.image_layers
+                {
+                    let new_layers = self.image_layers.max(req_layers);
+                    let (tex, view) = create_srgb_atlas_array_texture(
+                        device,
+                        "tiled_ui_image_atlas",
+                        upload.width,
+                        upload.height,
+                        new_layers,
+                    );
+                    self.image_dims = (upload.width, upload.height);
+                    self.image_layers = new_layers;
+                    self.image_tex = Some(tex);
+                    self.image_view = Some(view);
+                    grew = true;
+                }
+                if let Some(ref tex) = self.image_tex {
+                    upload_rgba_texture_layer(
+                        queue,
+                        tex,
+                        upload.layer,
+                        upload.width,
+                        upload.height,
+                        &upload.pixels,
+                    );
                 }
             }
             grew
@@ -590,27 +646,79 @@ mod backend {
             compute_timestamps: Option<wgpu::ComputePassTimestampWrites<'a>>,
             composite_timestamps: Option<wgpu::RenderPassTimestampWrites<'a>>,
         ) {
-            if dirty_tile_count > 0 {
+            self.encode_with_options(
+                encoder,
+                color_attachment,
+                EncodeOptions {
+                    dirty_tile_count,
+                    visible,
+                    damage_rect_px: None,
+                    compute_timestamps,
+                    composite_timestamps,
+                },
+            );
+        }
+
+        /// Encodes the compute tile-paint pass and a damage-scissored composite pass.
+        ///
+        /// When `damage_rect_px` is `Some([x, y, width, height])` with non-zero area, the composite
+        /// render pass sets a hardware scissor rect so only the damaged region is shaded.
+        pub fn encode_damaged<'a>(
+            &'a self,
+            encoder: &mut wgpu::CommandEncoder,
+            color_attachment: wgpu::RenderPassColorAttachment<'a>,
+            dirty_tile_count: u32,
+            visible: bool,
+            damage_rect_px: Option<[u32; 4]>,
+        ) {
+            self.encode_with_options(
+                encoder,
+                color_attachment,
+                EncodeOptions {
+                    dirty_tile_count,
+                    visible,
+                    damage_rect_px,
+                    compute_timestamps: None,
+                    composite_timestamps: None,
+                },
+            );
+        }
+
+        pub fn encode_with_options<'a>(
+            &'a self,
+            encoder: &mut wgpu::CommandEncoder,
+            color_attachment: wgpu::RenderPassColorAttachment<'a>,
+            options: EncodeOptions<'a>,
+        ) {
+            if options.dirty_tile_count > 0 {
                 let mut cpass = encoder.begin_compute_pass(&wgpu::ComputePassDescriptor {
                     label: Some("tiled_ui_tile_paint"),
-                    timestamp_writes: compute_timestamps,
+                    timestamp_writes: options.compute_timestamps,
                 });
                 cpass.set_pipeline(&self.compute_pipeline);
                 cpass.set_bind_group(0, &self.compute_bg, &[]);
-                cpass.dispatch_workgroups(dirty_tile_count, 1, 1);
+                cpass.dispatch_workgroups(options.dirty_tile_count, 1, 1);
             }
 
-            if visible && let Some((_, ref pipeline)) = self.composite_pipeline {
+            if options.visible
+                && let Some((_, ref pipeline)) = self.composite_pipeline
+            {
                 let mut rpass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
                     label: Some("tiled_ui_composite"),
                     color_attachments: &[Some(color_attachment)],
                     depth_stencil_attachment: None,
-                    timestamp_writes: composite_timestamps,
+                    timestamp_writes: options.composite_timestamps,
                     occlusion_query_set: None,
                     multiview_mask: None,
                 });
                 rpass.set_pipeline(pipeline);
                 rpass.set_bind_group(0, &self.composite_bg, &[]);
+                if let Some([x, y, w, h]) = options.damage_rect_px
+                    && w > 0
+                    && h > 0
+                {
+                    rpass.set_scissor_rect(x, y, w, h);
+                }
                 rpass.draw(0..3, 0..1);
             }
         }
@@ -712,23 +820,66 @@ mod backend {
         (tex, view)
     }
 
+    fn create_srgb_atlas_array_texture(
+        device: &wgpu::Device,
+        label: &str,
+        width: u32,
+        height: u32,
+        layers: u32,
+    ) -> (wgpu::Texture, wgpu::TextureView) {
+        let tex = device.create_texture(&wgpu::TextureDescriptor {
+            label: Some(label),
+            size: wgpu::Extent3d {
+                width: width.max(1),
+                height: height.max(1),
+                depth_or_array_layers: layers.max(1),
+            },
+            mip_level_count: 1,
+            sample_count: 1,
+            dimension: wgpu::TextureDimension::D2,
+            format: wgpu::TextureFormat::Rgba8UnormSrgb,
+            usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
+            view_formats: &[],
+        });
+        let view = tex.create_view(&wgpu::TextureViewDescriptor {
+            dimension: Some(wgpu::TextureViewDimension::D2Array),
+            ..Default::default()
+        });
+        (tex, view)
+    }
+
     fn upload_rgba_texture(queue: &wgpu::Queue, tex: &wgpu::Texture, upload: &AtlasUpload) {
+        upload_rgba_texture_layer(queue, tex, 0, upload.width, upload.height, &upload.pixels);
+    }
+
+    fn upload_rgba_texture_layer(
+        queue: &wgpu::Queue,
+        tex: &wgpu::Texture,
+        layer: u32,
+        width: u32,
+        height: u32,
+        pixels: &[u8],
+    ) {
         queue.write_texture(
             wgpu::TexelCopyTextureInfo {
                 texture: tex,
                 mip_level: 0,
-                origin: wgpu::Origin3d::ZERO,
+                origin: wgpu::Origin3d {
+                    x: 0,
+                    y: 0,
+                    z: layer,
+                },
                 aspect: wgpu::TextureAspect::All,
             },
-            &upload.pixels,
+            pixels,
             wgpu::TexelCopyBufferLayout {
                 offset: 0,
-                bytes_per_row: Some(upload.width * 4),
-                rows_per_image: Some(upload.height),
+                bytes_per_row: Some(width * 4),
+                rows_per_image: Some(height),
             },
             wgpu::Extent3d {
-                width: upload.width,
-                height: upload.height,
+                width,
+                height,
                 depth_or_array_layers: 1,
             },
         );
@@ -852,4 +1003,4 @@ mod backend {
 }
 
 #[cfg(any(feature = "wgpu-30", feature = "wgpu-31"))]
-pub use backend::TiledGpuRenderer;
+pub use backend::{EncodeOptions, TiledGpuRenderer};

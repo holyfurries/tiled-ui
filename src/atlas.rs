@@ -870,6 +870,16 @@ pub struct AtlasUpload {
     pub pixels: Vec<u8>,
 }
 
+/// Upload payload targeting a specific layer of the layered (`texture_2d_array`) image atlas.
+#[derive(Clone, Debug)]
+pub struct AtlasLayerUpload {
+    pub layer: u32,
+    pub total_layers: u32,
+    pub width: u32,
+    pub height: u32,
+    pub pixels: Vec<u8>,
+}
+
 /// Decodes a PNG byte slice into tightly packed 8-bit RGBA pixels `(width, height, rgba)`.
 pub fn decode_png_rgba(png_bytes: &[u8]) -> Result<(u32, u32, Vec<u8>), String> {
     let mut decoder = png::Decoder::new(std::io::Cursor::new(png_bytes));

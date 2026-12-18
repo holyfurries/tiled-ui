@@ -57,7 +57,7 @@ struct GlyphCurve {
 @group(0) @binding(4) var<storage, read> glyph_curves: array<GlyphCurve>;
 @group(0) @binding(5) var icon_atlas: texture_2d<f32>;
 @group(0) @binding(6) var out_cache: texture_storage_2d<rgba8unorm, write>;
-@group(0) @binding(7) var image_atlas: texture_2d<f32>;
+@group(0) @binding(7) var image_atlas: texture_2d_array<f32>;
 @group(0) @binding(8) var image_sampler: sampler;
 @group(0) @binding(9) var<storage, read> clip_rects: array<ClipRect>;
 @group(0) @binding(10) var<storage, read> xforms: array<vec4<f32>>;
@@ -445,6 +445,7 @@ fn main(
                         let uv = clamp(cmd.extra.xy + in_uv * cmd.extra.zw, lo, hi);
                         let texels_per_px = (cmd.extra.zw * atlas_dims) / dst_size;
                         let downscale = max(texels_per_px.x, texels_per_px.y);
+                        let img_layer = i32(cmd.p0 + 0.5);
                         if (downscale > 2.2) {
                             // 3x3 bilinear tent-weighted filter (covers up to 6x6 source texels cleanly).
                             let step_uv = cmd.extra.zw / dst_size;
@@ -460,6 +461,7 @@ fn main(
                                         image_atlas,
                                         image_sampler,
                                         clamp(uv + vec2<f32>(ox, oy), lo, hi),
+                                        img_layer,
                                         0.0,
                                     );
                                     pm += vec4<f32>(s.rgb * s.a, s.a) * w;
@@ -471,17 +473,17 @@ fn main(
                         } else if (downscale > 1.35) {
                             // 2x2 rotated-grid supersample for crisp downscaling of atlas art.
                             let step_uv = cmd.extra.zw / dst_size;
-                            let s0 = textureSampleLevel(image_atlas, image_sampler, clamp(uv + vec2<f32>(-0.25, -0.15) * step_uv, lo, hi), 0.0);
-                            let s1 = textureSampleLevel(image_atlas, image_sampler, clamp(uv + vec2<f32>( 0.15, -0.25) * step_uv, lo, hi), 0.0);
-                            let s2 = textureSampleLevel(image_atlas, image_sampler, clamp(uv + vec2<f32>( 0.25,  0.15) * step_uv, lo, hi), 0.0);
-                            let s3 = textureSampleLevel(image_atlas, image_sampler, clamp(uv + vec2<f32>(-0.15,  0.25) * step_uv, lo, hi), 0.0);
+                            let s0 = textureSampleLevel(image_atlas, image_sampler, clamp(uv + vec2<f32>(-0.25, -0.15) * step_uv, lo, hi), img_layer, 0.0);
+                            let s1 = textureSampleLevel(image_atlas, image_sampler, clamp(uv + vec2<f32>( 0.15, -0.25) * step_uv, lo, hi), img_layer, 0.0);
+                            let s2 = textureSampleLevel(image_atlas, image_sampler, clamp(uv + vec2<f32>( 0.25,  0.15) * step_uv, lo, hi), img_layer, 0.0);
+                            let s3 = textureSampleLevel(image_atlas, image_sampler, clamp(uv + vec2<f32>(-0.15,  0.25) * step_uv, lo, hi), img_layer, 0.0);
                             let pm = (vec4<f32>(s0.rgb * s0.a, s0.a)
                                 + vec4<f32>(s1.rgb * s1.a, s1.a)
                                 + vec4<f32>(s2.rgb * s2.a, s2.a)
                                 + vec4<f32>(s3.rgb * s3.a, s3.a)) * 0.25;
                             src = vec4<f32>(pm.rgb * cmd.fill.rgb * cmd.fill.a, pm.a * cmd.fill.a);
                         } else {
-                            let tex = textureSampleLevel(image_atlas, image_sampler, uv, 0.0) * cmd.fill;
+                            let tex = textureSampleLevel(image_atlas, image_sampler, uv, img_layer, 0.0) * cmd.fill;
                             src = vec4<f32>(tex.rgb * tex.a, tex.a);
                         }
                     }

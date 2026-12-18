@@ -161,6 +161,7 @@ impl TiledCanvas {
         out.glyph_curves = None;
         out.icon_atlas = None;
         out.image_atlas = None;
+        out.image_atlas_layers.clear();
         TileStats::default()
     }
 
@@ -195,10 +196,12 @@ impl TiledCanvas {
         out.glyph_curves = None;
         out.icon_atlas = None;
         out.image_atlas = None;
+        out.image_atlas_layers.clear();
         TileStats {
             total_tiles: self.tiler.total_tiles(),
             dirty_tiles: 0,
             command_count: self.commands.len() as u32,
+            dirty_bounds_px: None,
         }
     }
 
@@ -272,6 +275,7 @@ impl TiledCanvas {
         out.glyph_curves = glyph_curves;
         out.icon_atlas = icon_atlas;
         out.image_atlas = image_atlas;
+        out.image_atlas_layers.clear();
         stats
     }
 }
