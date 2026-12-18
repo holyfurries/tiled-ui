@@ -742,6 +742,7 @@ fn create_cache_texture(
     let storage_view = tex.create_view(&wgpu::TextureViewDescriptor::default());
     let srgb_view = tex.create_view(&wgpu::TextureViewDescriptor {
         format: Some(wgpu::TextureFormat::Rgba8UnormSrgb),
+        usage: Some(wgpu::TextureUsages::TEXTURE_BINDING),
         ..Default::default()
     });
     (tex, storage_view, srgb_view)
