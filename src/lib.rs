@@ -1,3 +1,14 @@
+//! Engine-independent 16×16 compute-tiled SDF, Slug-banded GPU Bezier text, and immediate-mode
+//! Taffy UI renderer over `wgpu`.
+//!
+//! # Core Pipeline
+//! 1. Build UI layout and emit [`GpuCommand`]s into a [`TiledCanvas`] (either via [`UiEngine`] or
+//!    directly).
+//! 2. Bin commands into 16×16 tiles with [`TiledCanvas::commit_into`] into a caller-reused
+//!    [`GpuFrameData`].
+//! 3. Upload and dispatch dirty tiles on the GPU with [`TiledGpuRenderer::prepare`] and
+//!    [`TiledGpuRenderer::encode`] (or [`TiledGpuRenderer::encode_with_timestamps`]).
+
 pub mod atlas;
 pub mod canvas;
 pub mod color;
@@ -13,7 +24,7 @@ pub use atlas::{
     TextEmitOptions, TextLayoutCache, TextShadow, WrappedLine, decode_png_rgba, decode_rgba,
     downsample_rgba,
 };
-pub use canvas::{CommandStampCache, TiledCanvas};
+pub use canvas::{CommandStampCache, StampPlacement, TiledCanvas};
 pub use color::{
     WHITE, linear_to_srgb_u8, pack_linear_as_srgb_rgba8, srgb_const, srgb_u8_to_linear, with_alpha,
 };
@@ -22,9 +33,9 @@ pub use gpu::{COMPOSITE_WGSL, GpuFrameData, TILE_PAINT_WGSL, TiledGpuRenderer};
 pub use layout::BadgeShape;
 pub use layout::{
     BoxProps, BoxShadow, CursorIcon, CustomWidget, DragState, FocusState, FrameInput, HoverMotion,
-    HoveredTarget, LayoutPass, LogicalRect, MotionStore, NodeState, ScrollbarTheme, TextProps, Ui,
-    UiEngine, Widget, emit_soft_shadow, gap_xy, margin_top, pad_all, pad_xy, rotated_aabb,
-    size_full, size_px,
+    HoveredTarget, LayoutPass, LogicalRect, MotionStore, NodeState, ScrollbarTheme,
+    SoftShadowOptions, TextProps, Ui, UiEngine, Widget, emit_soft_shadow, gap_xy, margin_top,
+    pad_all, pad_xy, rotated_aabb, size_full, size_px,
 };
 #[cfg(feature = "game-primitives")]
 pub use tiler::{FLAG_SURFACE_SHADE, KIND_BADGE_SHAPE, KIND_CHEVRON};

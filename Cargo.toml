@@ -4,7 +4,11 @@ version = "0.1.0"
 edition = "2024"
 authors = ["Holy Furries Studio"]
 repository = "https://github.com/holyfurries/tiled-ui"
+license = "MIT OR Apache-2.0"
+readme = "README.md"
 description = "Engine-independent 16x16 compute-tiled SDF, GPU Bezier text, and immediate-mode Taffy UI renderer over wgpu"
+keywords = ["gui", "ui", "wgpu", "sdf", "taffy"]
+categories = ["gui", "rendering", "graphics"]
 publish = false
 
 [features]

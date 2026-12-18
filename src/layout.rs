@@ -149,7 +149,7 @@ impl<K: Copy + Eq> FocusState<K> {
     }
 }
 
-#[derive(Clone, Copy, Debug, Default)]
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct LogicalRect {
     pub x: f32,
     pub y: f32,
@@ -871,7 +871,6 @@ where
         emit_node(
             self.tree,
             root,
-            [0.0, 0.0],
             WalkState::default(),
             pass,
             self.text_cache,
@@ -913,8 +912,8 @@ where
         emit_node(
             self.tree,
             root,
-            origin,
             WalkState {
+                origin,
                 clip_index,
                 ..WalkState::default()
             },
@@ -978,6 +977,7 @@ where
 
 #[derive(Clone, Copy)]
 struct WalkState {
+    origin: [f32; 2],
     parent_hovered: bool,
     panel_rect: Option<LogicalRect>,
     child_scale: f32,
@@ -991,6 +991,7 @@ struct WalkState {
 impl Default for WalkState {
     fn default() -> Self {
         Self {
+            origin: [0.0, 0.0],
             parent_hovered: false,
             panel_rect: None,
             child_scale: 1.0,
@@ -1048,11 +1049,9 @@ fn measure_text_leaf(
     }
 }
 
-#[allow(clippy::too_many_arguments)]
 fn emit_node<A, H, M, I, C>(
     tree: &TaffyTree<Widget<A, H, M, I, C>>,
     id: NodeId,
-    origin: [f32; 2],
     state: WalkState,
     pass: &mut LayoutPass<'_, A, M, I>,
     text_cache: &mut TextLayoutCache,
@@ -1066,8 +1065,8 @@ fn emit_node<A, H, M, I, C>(
 {
     let layout = *tree.layout(id).expect("solved layout");
     let raw_rect = LogicalRect {
-        x: origin[0] + layout.location.x,
-        y: origin[1] + layout.location.y,
+        x: state.origin[0] + layout.location.x,
+        y: state.origin[1] + layout.location.y,
         w: layout.size.width,
         h: layout.size.height,
     };
@@ -1198,14 +1197,16 @@ fn emit_node<A, H, M, I, C>(
                 };
                 emit_soft_shadow(
                     pass.commands,
-                    draw_rect,
-                    shadow_radius,
-                    sh.blur + 6.0 * hover_t,
-                    sh.offset_y + 6.0 * hover_t,
-                    sh.color,
-                    state.clip_index,
-                    pass.scale,
-                    pass.vp_logical,
+                    SoftShadowOptions {
+                        rect: draw_rect,
+                        radius: shadow_radius,
+                        blur: sh.blur + 6.0 * hover_t,
+                        offset_y: sh.offset_y + 6.0 * hover_t,
+                        color: sh.color,
+                        clip_index: state.clip_index,
+                        scale: pass.scale,
+                        viewport_logical: pass.vp_logical,
+                    },
                 );
                 if let Some(rim_color) = sh.hover_rim
                     && hover_t > 0.02
@@ -1380,6 +1381,7 @@ fn emit_node<A, H, M, I, C>(
                 state.child_scale_center
             };
             let next_state = WalkState {
+                origin: [0.0, 0.0],
                 parent_hovered: pointer_over,
                 panel_rect: if props.is_panel {
                     Some(draw_rect)
@@ -1428,8 +1430,10 @@ fn emit_node<A, H, M, I, C>(
                     emit_node(
                         tree,
                         child,
-                        child_origin,
-                        next_state,
+                        WalkState {
+                            origin: child_origin,
+                            ..next_state
+                        },
                         pass,
                         text_cache,
                         hovered_target,
@@ -1441,8 +1445,10 @@ fn emit_node<A, H, M, I, C>(
                 emit_node(
                     tree,
                     child,
-                    child_origin,
-                    next_state,
+                    WalkState {
+                        origin: child_origin,
+                        ..next_state
+                    },
                     pass,
                     text_cache,
                     hovered_target,
@@ -1453,8 +1459,10 @@ fn emit_node<A, H, M, I, C>(
                 emit_node(
                     tree,
                     child,
-                    child_origin,
-                    next_state,
+                    WalkState {
+                        origin: child_origin,
+                        ..next_state
+                    },
                     pass,
                     text_cache,
                     hovered_target,
@@ -1465,8 +1473,10 @@ fn emit_node<A, H, M, I, C>(
                 emit_node(
                     tree,
                     child,
-                    child_origin,
-                    next_state,
+                    WalkState {
+                        origin: child_origin,
+                        ..next_state
+                    },
                     pass,
                     text_cache,
                     hovered_target,
@@ -1575,18 +1585,30 @@ fn emit_node<A, H, M, I, C>(
     }
 }
 
-#[allow(clippy::too_many_arguments)]
-pub fn emit_soft_shadow(
-    commands: &mut Vec<GpuCommand>,
-    rect: LogicalRect,
-    radius: f32,
-    blur: f32,
-    offset_y: f32,
-    color: [f32; 4],
-    clip_index: u16,
-    scale: f32,
-    vp_logical: [f32; 2],
-) {
+/// Options for emitting an analytical soft rounded-box shadow via [`emit_soft_shadow`].
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct SoftShadowOptions {
+    pub rect: LogicalRect,
+    pub radius: f32,
+    pub blur: f32,
+    pub offset_y: f32,
+    pub color: [f32; 4],
+    pub clip_index: u16,
+    pub scale: f32,
+    pub viewport_logical: [f32; 2],
+}
+
+pub fn emit_soft_shadow(commands: &mut Vec<GpuCommand>, options: SoftShadowOptions) {
+    let SoftShadowOptions {
+        rect,
+        radius,
+        blur,
+        offset_y,
+        color,
+        clip_index,
+        scale,
+        viewport_logical: vp_logical,
+    } = options;
     if color[3] <= 0.004 || blur <= 0.0 || rect.w <= 0.0 || rect.h <= 0.0 {
         return;
     }

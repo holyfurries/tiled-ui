@@ -243,6 +243,16 @@ impl TiledCanvas {
     }
 }
 
+/// Transform and clip placement for replaying a cached stamp via
+/// [`CommandStampCache::stamp_scaled_or_build`].
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct StampPlacement {
+    pub scale: f32,
+    pub offset_px: [f32; 2],
+    pub clip_index: u16,
+    pub xform_index: u16,
+}
+
 #[derive(Clone, Copy, Debug)]
 struct CachedStampEntry {
     start: u32,
@@ -332,23 +342,34 @@ impl<K: Eq + Hash> CommandStampCache<K> {
         xform_index: u16,
         build: impl FnOnce(&mut Vec<GpuCommand>),
     ) {
-        self.stamp_scaled_or_build(key, out, 1.0, offset_px, clip_index, xform_index, build);
+        self.stamp_scaled_or_build(
+            key,
+            out,
+            StampPlacement {
+                scale: 1.0,
+                offset_px,
+                clip_index,
+                xform_index,
+            },
+            build,
+        );
     }
 
     /// Replays a cached canonical-scale local-origin command slice into `out` uniformly scaled by
-    /// `scale` and translated by `offset_px`, or builds and caches it on miss.
-    #[allow(clippy::too_many_arguments)]
+    /// `placement.scale` and translated by `placement.offset_px`, or builds and caches it on miss.
     pub fn stamp_scaled_or_build(
         &mut self,
         key: K,
         out: &mut Vec<GpuCommand>,
-        scale: f32,
-        offset_px: [f32; 2],
-        clip_index: u16,
-        xform_index: u16,
+        placement: StampPlacement,
         build: impl FnOnce(&mut Vec<GpuCommand>),
     ) {
-        let [dx, dy] = offset_px;
+        let StampPlacement {
+            scale,
+            offset_px: [dx, dy],
+            clip_index,
+            xform_index,
+        } = placement;
         if let Some(entry) = self.entries.get_mut(&key) {
             let start = entry.start as usize;
             let end = start + entry.count as usize;

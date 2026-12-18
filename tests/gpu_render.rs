@@ -67,6 +67,14 @@ fn headless_wgpu_render_rounded_rect_with_sdf_clip() {
 
     renderer.prepare(&device, &queue, &frame, target_format, None, 0);
 
+    let bytes_per_row = (width * 4).div_ceil(256) * 256;
+    let readback = device.create_buffer(&wgpu::BufferDescriptor {
+        label: Some("tiled_ui_test_readback"),
+        size: u64::from(bytes_per_row * height),
+        usage: wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::MAP_READ,
+        mapped_at_creation: false,
+    });
+
     let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
         label: Some("tiled_ui_test_encoder"),
     });
@@ -86,8 +94,46 @@ fn headless_wgpu_render_rounded_rect_with_sdf_clip() {
         None,
         None,
     );
+    encoder.copy_texture_to_buffer(
+        target_tex.as_image_copy(),
+        wgpu::TexelCopyBufferInfo {
+            buffer: &readback,
+            layout: wgpu::TexelCopyBufferLayout {
+                offset: 0,
+                bytes_per_row: Some(bytes_per_row),
+                rows_per_image: Some(height),
+            },
+        },
+        wgpu::Extent3d {
+            width,
+            height,
+            depth_or_array_layers: 1,
+        },
+    );
     queue.submit([encoder.finish()]);
+
+    let slice = readback.slice(..);
+    slice.map_async(wgpu::MapMode::Read, |_| {});
     let _ = device.poll(wgpu::PollType::wait_indefinitely());
+    let mapped = slice.get_mapped_range().expect("mapped readback buffer");
+    let pixel = |x: u32, y: u32| -> [u8; 4] {
+        let off = (y * bytes_per_row + x * 4) as usize;
+        [
+            mapped[off],
+            mapped[off + 1],
+            mapped[off + 2],
+            mapped[off + 3],
+        ]
+    };
+    // Center pixel must be filled (blue-ish).
+    let center = pixel(32, 32);
+    assert!(center[2] > 100, "center pixel should be filled: {center:?}");
+    // Outside clip AABB must stay black.
+    assert_eq!(pixel(2, 2)[0..3], [0, 0, 0]);
+    // Inside clip AABB [8..56, 8..56] but outside r=10 rounded corner must stay black.
+    assert_eq!(pixel(9, 9)[0..3], [0, 0, 0]);
+    drop(mapped);
+    readback.unmap();
 }
 
 fn pollster_block_on<F: std::future::Future>(future: F) -> F::Output {

@@ -3,7 +3,10 @@
 !/.gitignore
 !/.github/workflows/ci.yml
 !/Cargo.toml
+!/LICENSE-APACHE
+!/LICENSE-MIT
 !/README.md
+!/examples/**/*.rs
 !/flake.nix
 !/flake.lock
 !/rustfmt.toml
