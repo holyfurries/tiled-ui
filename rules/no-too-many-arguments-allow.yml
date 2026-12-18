@@ -1,0 +1,6 @@
+id: no-too-many-arguments-allow
+language: Rust
+severity: warning
+message: Use an options struct instead of suppressing clippy::too_many_arguments.
+rule:
+  pattern: "#[allow(clippy::too_many_arguments)]"

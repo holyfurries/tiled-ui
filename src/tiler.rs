@@ -10,11 +10,14 @@ pub const KIND_ICON: u8 = 2;
 pub const KIND_CIRCLE: u8 = 3;
 pub const KIND_SOFT_SHADOW: u8 = 4;
 pub const KIND_IMAGE: u8 = 5;
+#[cfg(feature = "game-primitives")]
 pub const KIND_BADGE_SHAPE: u8 = 6;
 pub const KIND_ROTATED_RECT: u8 = 7;
+#[cfg(feature = "game-primitives")]
 pub const KIND_CHEVRON: u8 = 8;
 
 /// Enables subtle vertical surface shading, gentle side vignette, and top bevel on rounded rects.
+#[cfg(feature = "game-primitives")]
 pub const FLAG_SURFACE_SHADE: u32 = 1 << 24;
 
 #[inline]
@@ -143,7 +146,7 @@ impl GpuCommand {
                 self.p0 *= scale;
                 self.p1 *= scale;
             }
-            KIND_CIRCLE | KIND_BADGE_SHAPE => {
+            KIND_CIRCLE => {
                 self.rect = [
                     self.rect[0] * scale + dx_px,
                     self.rect[1] * scale + dy_px,
@@ -152,7 +155,30 @@ impl GpuCommand {
                 ];
                 self.p1 *= scale;
             }
-            KIND_ROTATED_RECT | KIND_CHEVRON => {
+            #[cfg(feature = "game-primitives")]
+            KIND_BADGE_SHAPE => {
+                self.rect = [
+                    self.rect[0] * scale + dx_px,
+                    self.rect[1] * scale + dy_px,
+                    self.rect[2] * scale,
+                    self.rect[3] * scale,
+                ];
+                self.p1 *= scale;
+            }
+            KIND_ROTATED_RECT => {
+                self.rect = [
+                    self.rect[0] * scale + dx_px,
+                    self.rect[1] * scale + dy_px,
+                    self.rect[2] * scale,
+                    self.rect[3] * scale,
+                ];
+                self.extra[0] *= scale;
+                self.extra[1] *= scale;
+                self.extra[2] *= scale;
+                self.p1 *= scale;
+            }
+            #[cfg(feature = "game-primitives")]
+            KIND_CHEVRON => {
                 self.rect = [
                     self.rect[0] * scale + dx_px,
                     self.rect[1] * scale + dy_px,

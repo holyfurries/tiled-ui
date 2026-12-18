@@ -18,16 +18,20 @@ pub use color::{
     WHITE, linear_to_srgb_u8, pack_linear_as_srgb_rgba8, srgb_const, srgb_u8_to_linear, with_alpha,
 };
 pub use gpu::{COMPOSITE_WGSL, GpuFrameData, TILE_PAINT_WGSL, TiledGpuRenderer};
+#[cfg(feature = "game-primitives")]
+pub use layout::BadgeShape;
 pub use layout::{
-    BadgeShape, BoxProps, BoxShadow, CursorIcon, CustomWidget, DragState, FocusState, FrameInput,
-    HoverMotion, HoveredTarget, LayoutPass, LogicalRect, MotionStore, NodeState, ScrollbarTheme,
-    TextProps, Ui, UiEngine, Widget, emit_soft_shadow, gap_xy, margin_top, pad_all, pad_xy,
-    rotated_aabb, size_full, size_px,
+    BoxProps, BoxShadow, CursorIcon, CustomWidget, DragState, FocusState, FrameInput, HoverMotion,
+    HoveredTarget, LayoutPass, LogicalRect, MotionStore, NodeState, ScrollbarTheme, TextProps, Ui,
+    UiEngine, Widget, emit_soft_shadow, gap_xy, margin_top, pad_all, pad_xy, rotated_aabb,
+    size_full, size_px,
 };
+#[cfg(feature = "game-primitives")]
+pub use tiler::{FLAG_SURFACE_SHADE, KIND_BADGE_SHAPE, KIND_CHEVRON};
 pub use tiler::{
-    FLAG_SURFACE_SHADE, GpuCommand, GpuTile, KIND_BADGE_SHAPE, KIND_CHEVRON, KIND_CIRCLE,
-    KIND_GLYPH, KIND_ICON, KIND_IMAGE, KIND_ROTATED_RECT, KIND_ROUNDED_RECT, KIND_SOFT_SHADOW,
-    MAX_CLIP_RECTS, MAX_XFORMS, TILE_SIZE, TileGrid, TileStats, pack_cmd_flags, unpack_cmd_flags,
+    GpuCommand, GpuTile, KIND_CIRCLE, KIND_GLYPH, KIND_ICON, KIND_IMAGE, KIND_ROTATED_RECT,
+    KIND_ROUNDED_RECT, KIND_SOFT_SHADOW, MAX_CLIP_RECTS, MAX_XFORMS, TILE_SIZE, TileGrid,
+    TileStats, pack_cmd_flags, unpack_cmd_flags,
 };
 
 #[cfg(test)]

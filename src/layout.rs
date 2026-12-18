@@ -5,9 +5,11 @@ use taffy::prelude::*;
 
 use crate::atlas::{FontId, GlyphAtlas, IconAtlas, TextLayoutCache, TextShadow};
 use crate::color::WHITE;
+#[cfg(feature = "game-primitives")]
+use crate::tiler::{FLAG_SURFACE_SHADE, KIND_BADGE_SHAPE};
 use crate::tiler::{
-    FLAG_SURFACE_SHADE, GpuCommand, KIND_BADGE_SHAPE, KIND_CIRCLE, KIND_ICON, KIND_IMAGE,
-    KIND_ROUNDED_RECT, KIND_SOFT_SHADOW, MAX_CLIP_RECTS, MAX_XFORMS, pack_cmd_flags,
+    GpuCommand, KIND_CIRCLE, KIND_ICON, KIND_IMAGE, KIND_ROUNDED_RECT, KIND_SOFT_SHADOW,
+    MAX_CLIP_RECTS, MAX_XFORMS, pack_cmd_flags,
 };
 
 /// Platform-agnostic mouse cursor hint requested by interactive UI elements.
@@ -321,6 +323,7 @@ impl BoxShadow {
 }
 
 /// Symmetric SDF badge silhouette rendered via [`KIND_BADGE_SHAPE`].
+#[cfg(feature = "game-primitives")]
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum BadgeShape {
     /// Banner with vertical upper body (`body_ratio` in `0.0..1.0`) tapering to a bottom point.
@@ -329,6 +332,7 @@ pub enum BadgeShape {
     Shield,
 }
 
+#[cfg(feature = "game-primitives")]
 impl BadgeShape {
     fn encode_p0(self) -> f32 {
         match self {
@@ -364,6 +368,7 @@ pub struct BoxProps<A, H, M> {
     pub hover_border_color: Option<[f32; 4]>,
     pub focus_border_color: Option<[f32; 4]>,
     pub is_circle: bool,
+    #[cfg(feature = "game-primitives")]
     pub badge_shape: Option<BadgeShape>,
     /// Optional analytical drop shadow (and hover rim glow) rendered behind the box.
     pub shadow: Option<BoxShadow>,
@@ -391,6 +396,7 @@ pub struct BoxProps<A, H, M> {
     /// Mark `pointer_captured = true` when the pointer rests inside this container.
     pub blocks_pointer: bool,
     /// Enable subtle vertical surface gradient and neutral top bevel in `tile_paint.wgsl`.
+    #[cfg(feature = "game-primitives")]
     pub surface_shade: bool,
 }
 
@@ -406,6 +412,7 @@ impl<A, H, M> Default for BoxProps<A, H, M> {
             hover_border_color: None,
             focus_border_color: None,
             is_circle: false,
+            #[cfg(feature = "game-primitives")]
             badge_shape: None,
             shadow: None,
             base_transform: None,
@@ -425,6 +432,7 @@ impl<A, H, M> Default for BoxProps<A, H, M> {
             cover_image_uv: None,
             z_top: false,
             blocks_pointer: false,
+            #[cfg(feature = "game-primitives")]
             surface_shade: false,
         }
     }
@@ -1260,48 +1268,61 @@ fn emit_node<A, H, M, I, C>(
                     flags: pack_cmd_flags(KIND_IMAGE, state.clip_index, 0, 0),
                     aux_rgba: 0,
                 });
-            } else if let Some(shape) = props.badge_shape {
-                let s = pass.scale;
-                pass.commands.push(GpuCommand {
-                    rect: [
-                        draw_rect.x * s,
-                        draw_rect.y * s,
-                        draw_rect.w * s,
-                        draw_rect.h * s,
-                    ],
-                    fill: fill.unwrap_or([0.0; 4]),
-                    extra: border_color,
-                    p0: shape.encode_p0(),
-                    p1: props.border * motion_scale * s,
-                    flags: pack_cmd_flags(KIND_BADGE_SHAPE, state.clip_index, 0, 0),
-                    aux_rgba: 0,
-                });
-            } else if fill.is_some() || props.border > 0.0 {
-                let s = pass.scale;
-                let kind = if props.is_circle {
-                    KIND_CIRCLE
+            } else {
+                #[cfg(feature = "game-primitives")]
+                let emitted_badge = if let Some(shape) = props.badge_shape {
+                    let s = pass.scale;
+                    pass.commands.push(GpuCommand {
+                        rect: [
+                            draw_rect.x * s,
+                            draw_rect.y * s,
+                            draw_rect.w * s,
+                            draw_rect.h * s,
+                        ],
+                        fill: fill.unwrap_or([0.0; 4]),
+                        extra: border_color,
+                        p0: shape.encode_p0(),
+                        p1: props.border * motion_scale * s,
+                        flags: pack_cmd_flags(KIND_BADGE_SHAPE, state.clip_index, 0, 0),
+                        aux_rgba: 0,
+                    });
+                    true
                 } else {
-                    KIND_ROUNDED_RECT
+                    false
                 };
-                let extra_bits = if props.surface_shade {
-                    FLAG_SURFACE_SHADE
-                } else {
-                    0
-                };
-                pass.commands.push(GpuCommand {
-                    rect: [
-                        draw_rect.x * s,
-                        draw_rect.y * s,
-                        draw_rect.w * s,
-                        draw_rect.h * s,
-                    ],
-                    fill: fill.unwrap_or([0.0; 4]),
-                    extra: border_color,
-                    p0: props.radius * motion_scale * s,
-                    p1: props.border * motion_scale * s,
-                    flags: pack_cmd_flags(kind, state.clip_index, 0, extra_bits),
-                    aux_rgba: 0,
-                });
+                #[cfg(not(feature = "game-primitives"))]
+                let emitted_badge = false;
+
+                if !emitted_badge && (fill.is_some() || props.border > 0.0) {
+                    let s = pass.scale;
+                    let kind = if props.is_circle {
+                        KIND_CIRCLE
+                    } else {
+                        KIND_ROUNDED_RECT
+                    };
+                    #[cfg(feature = "game-primitives")]
+                    let extra_bits = if props.surface_shade {
+                        FLAG_SURFACE_SHADE
+                    } else {
+                        0
+                    };
+                    #[cfg(not(feature = "game-primitives"))]
+                    let extra_bits = 0;
+                    pass.commands.push(GpuCommand {
+                        rect: [
+                            draw_rect.x * s,
+                            draw_rect.y * s,
+                            draw_rect.w * s,
+                            draw_rect.h * s,
+                        ],
+                        fill: fill.unwrap_or([0.0; 4]),
+                        extra: border_color,
+                        p0: props.radius * motion_scale * s,
+                        p1: props.border * motion_scale * s,
+                        flags: pack_cmd_flags(kind, state.clip_index, 0, extra_bits),
+                        aux_rgba: 0,
+                    });
+                }
             }
 
             let children = tree.children(id).expect("taffy children");

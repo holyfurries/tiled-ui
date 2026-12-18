@@ -4,7 +4,11 @@
 !/.github/workflows/ci.yml
 !/Cargo.toml
 !/README.md
+!/flake.nix
+!/flake.lock
 !/rustfmt.toml
+!/sgconfig.yml
+!/rules/**/*.yml
 !/src/**/*.rs
 !/src/**/*.wgsl
 !/tests/**/*.rs

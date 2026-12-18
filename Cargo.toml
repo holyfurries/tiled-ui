@@ -7,6 +7,10 @@ repository = "https://github.com/holyfurries/tiled-ui"
 description = "Engine-independent 16x16 compute-tiled SDF, GPU Bezier text, and immediate-mode Taffy UI renderer over wgpu"
 publish = false
 
+[features]
+default = []
+game-primitives = []
+
 [dependencies]
 ab_glyph = "0.2"
 bytemuck = { version = "1", features = ["derive"] }

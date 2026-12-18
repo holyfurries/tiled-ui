@@ -2,11 +2,10 @@ use std::collections::HashSet;
 
 use proptest::prelude::*;
 use tiled_ui::{
-    CommandStampCache, CursorIcon, FocusState, GlyphAtlas, GpuCommand, GpuFrameData,
-    KIND_BADGE_SHAPE, KIND_CHEVRON, KIND_CIRCLE, KIND_GLYPH, KIND_ICON, KIND_IMAGE,
-    KIND_ROTATED_RECT, KIND_ROUNDED_RECT, KIND_SOFT_SHADOW, MAX_CLIP_RECTS, MAX_XFORMS,
-    MotionStore, TILE_SIZE, TileGrid, TiledCanvas, decode_png_rgba, pack_cmd_flags,
-    pack_linear_as_srgb_rgba8, srgb_u8_to_linear, unpack_cmd_flags,
+    CommandStampCache, CursorIcon, FocusState, GlyphAtlas, GpuCommand, GpuFrameData, KIND_CIRCLE,
+    KIND_GLYPH, KIND_ICON, KIND_IMAGE, KIND_ROTATED_RECT, KIND_ROUNDED_RECT, KIND_SOFT_SHADOW,
+    MAX_CLIP_RECTS, MAX_XFORMS, MotionStore, TILE_SIZE, TileGrid, TiledCanvas, decode_png_rgba,
+    pack_cmd_flags, pack_linear_as_srgb_rgba8, srgb_u8_to_linear, unpack_cmd_flags,
 };
 
 fn arb_kind() -> impl Strategy<Value = u8> {
@@ -17,9 +16,7 @@ fn arb_kind() -> impl Strategy<Value = u8> {
         Just(KIND_CIRCLE),
         Just(KIND_SOFT_SHADOW),
         Just(KIND_IMAGE),
-        Just(KIND_BADGE_SHAPE),
         Just(KIND_ROTATED_RECT),
-        Just(KIND_CHEVRON),
     ]
 }
 
