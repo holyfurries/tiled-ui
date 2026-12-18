@@ -264,6 +264,11 @@ impl<K: Eq + Hash> CommandStampCache<K> {
             entry.start = new_start;
         }
         std::mem::swap(&mut self.cmd_pool, &mut self.scratch);
+        debug_assert!(
+            self.entries
+                .values()
+                .all(|e| (e.start as usize) + (e.count as usize) <= self.cmd_pool.len())
+        );
     }
 
     pub fn clear(&mut self) {

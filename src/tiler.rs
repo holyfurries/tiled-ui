@@ -403,6 +403,14 @@ impl TileGrid {
             }
         }
 
+        for tile in &self.dirty_tiles {
+            debug_assert!(tile.tile_x < tiles_x && tile.tile_y < tiles_y);
+            debug_assert!(
+                (tile.cmd_offset as usize) + (tile.cmd_count as usize)
+                    <= self.tile_cmd_indices.len()
+            );
+        }
+
         TileStats {
             total_tiles: total as u32,
             dirty_tiles: self.dirty_tiles.len() as u32,

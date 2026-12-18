@@ -5,4 +5,5 @@
 !/README.md
 !/src/**/*.rs
 !/src/**/*.wgsl
+!/tests/**/*.rs
 /target/
