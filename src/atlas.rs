@@ -610,7 +610,7 @@ impl GlyphAtlas {
         let mut v_meta = [0.0f32; 4];
         let mut band_buf: Vec<GpuGlyphCurve> = Vec::with_capacity(raw_curves.len());
 
-        for band in 0..4usize {
+        for (band, slot) in h_meta.iter_mut().enumerate() {
             let lo = band as f32 * 0.25;
             let hi = (band + 1) as f32 * 0.25;
             band_buf.clear();
@@ -624,11 +624,11 @@ impl GlyphAtlas {
             band_buf.sort_by(|a, b| b.p2_pad[2].total_cmp(&a.p2_pad[2]));
             let rel = (self.curves.len() as u32 - offset) & 0xFFFF;
             let cnt = (band_buf.len() as u32).min(0x7F00);
-            h_meta[band] = f32::from_bits(rel | (cnt << 16));
+            *slot = f32::from_bits(rel | (cnt << 16));
             self.curves.extend_from_slice(&band_buf[..cnt as usize]);
         }
 
-        for band in 0..4usize {
+        for (band, slot) in v_meta.iter_mut().enumerate() {
             let lo = band as f32 * 0.25;
             let hi = (band + 1) as f32 * 0.25;
             band_buf.clear();
@@ -642,7 +642,7 @@ impl GlyphAtlas {
             band_buf.sort_by(|a, b| b.p2_pad[3].total_cmp(&a.p2_pad[3]));
             let rel = (self.curves.len() as u32 - offset) & 0xFFFF;
             let cnt = (band_buf.len() as u32).min(0x7F00);
-            v_meta[band] = f32::from_bits(rel | (cnt << 16));
+            *slot = f32::from_bits(rel | (cnt << 16));
             self.curves.extend_from_slice(&band_buf[..cnt as usize]);
         }
 
