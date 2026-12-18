@@ -2,16 +2,29 @@
 //!
 //! Run with: `cargo run --example render_png`
 
-use std::fs::File;
-use std::io::BufWriter;
-use std::pin::pin;
-use std::task::{Context, Poll, Waker};
+#[cfg(any(feature = "wgpu-30", feature = "wgpu-31"))]
+use std::{
+    fs::File,
+    io::BufWriter,
+    pin::pin,
+    task::{Context, Poll, Waker},
+};
 
-use tiled_ui::{Color, GlyphAtlas, GpuCommand, GpuFrameData, TiledCanvas, TiledGpuRenderer};
+#[cfg(any(feature = "wgpu-30", feature = "wgpu-31"))]
+use tiled_ui::{Color, GlyphAtlas, GpuCommand, GpuFrameData, TiledCanvas, TiledGpuRenderer, wgpu};
 
+#[cfg(not(any(feature = "wgpu-30", feature = "wgpu-31")))]
+fn main() {
+    eprintln!("Enable `wgpu-30` or `wgpu-31` feature to run render_png.");
+}
+
+#[cfg(any(feature = "wgpu-30", feature = "wgpu-31"))]
 fn main() {
     let width = 256u32;
     let height = 256u32;
+    #[cfg(feature = "wgpu-31")]
+    let instance = wgpu::Instance::new(wgpu::InstanceDescriptor::new_without_display_handle());
+    #[cfg(not(feature = "wgpu-31"))]
     let instance = wgpu::Instance::default();
     let adapter = block_on(instance.request_adapter(&wgpu::RequestAdapterOptions {
         power_preference: wgpu::PowerPreference::LowPower,
@@ -37,6 +50,8 @@ fn main() {
         format: target_format,
         usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::COPY_SRC,
         view_formats: &[],
+        #[cfg(feature = "wgpu-31")]
+        texture_binding_view_dimension: None,
     });
     let target_view = target_tex.create_view(&wgpu::TextureViewDescriptor::default());
 
@@ -122,6 +137,7 @@ fn main() {
     println!("Wrote {out_path} ({} dirty tiles)", stats.dirty_tiles);
 }
 
+#[cfg(any(feature = "wgpu-30", feature = "wgpu-31"))]
 fn block_on<F: std::future::Future>(future: F) -> F::Output {
     let mut cx = Context::from_waker(Waker::noop());
     let mut future = pin!(future);

@@ -1,4 +1,6 @@
-use tiled_ui::{Color, GlyphAtlas, GpuCommand, GpuFrameData, TiledCanvas, TiledGpuRenderer};
+#![cfg(any(feature = "wgpu-30", feature = "wgpu-31"))]
+
+use tiled_ui::{Color, GlyphAtlas, GpuCommand, GpuFrameData, TiledCanvas, TiledGpuRenderer, wgpu};
 
 /// Headless GPU integration test verifying `TiledGpuRenderer::prepare` and
 /// `TiledGpuRenderer::encode_with_timestamps` execute end-to-end without wgpu validation errors.
@@ -6,6 +8,9 @@ use tiled_ui::{Color, GlyphAtlas, GpuCommand, GpuFrameData, TiledCanvas, TiledGp
 /// Gracefully skips when no GPU or software adapter is available in the test environment.
 #[test]
 fn headless_wgpu_render_rounded_rect_with_sdf_clip() {
+    #[cfg(feature = "wgpu-31")]
+    let instance = wgpu::Instance::new(wgpu::InstanceDescriptor::new_without_display_handle());
+    #[cfg(not(feature = "wgpu-31"))]
     let instance = wgpu::Instance::default();
     let adapter = pollster_block_on(instance.request_adapter(&wgpu::RequestAdapterOptions {
         power_preference: wgpu::PowerPreference::LowPower,
@@ -38,6 +43,8 @@ fn headless_wgpu_render_rounded_rect_with_sdf_clip() {
         format: target_format,
         usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::COPY_SRC,
         view_formats: &[],
+        #[cfg(feature = "wgpu-31")]
+        texture_binding_view_dimension: None,
     });
     let target_view = target_tex.create_view(&wgpu::TextureViewDescriptor::default());
 

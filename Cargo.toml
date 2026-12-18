@@ -11,7 +11,9 @@ keywords = ["gui", "ui", "wgpu", "sdf", "taffy"]
 categories = ["gui", "rendering", "graphics"]
 
 [features]
-default = []
+default = ["wgpu-30"]
+wgpu-30 = ["dep:wgpu30"]
+wgpu-31 = ["dep:wgpu31"]
 game-primitives = []
 
 [dependencies]
@@ -26,7 +28,8 @@ taffy = { version = "0.14", default-features = false, features = [
   "content_size",
   "taffy_tree",
 ] }
-wgpu = "30"
+wgpu30 = { package = "wgpu", version = "30", optional = true }
+wgpu31 = { package = "wgpu", version = "31", optional = true }
 
 [dev-dependencies]
 naga = { version = "30", features = ["wgsl-in"] }
