@@ -23,7 +23,7 @@ fn arb_kind() -> impl Strategy<Value = u8> {
     ]
 }
 
-fn arb_command(max_clip: u8, max_xform: u8) -> impl Strategy<Value = GpuCommand> {
+fn arb_command(max_clip: u16, max_xform: u16) -> impl Strategy<Value = GpuCommand> {
     (
         (
             -32.0f32..512.0,
@@ -35,8 +35,8 @@ fn arb_command(max_clip: u8, max_xform: u8) -> impl Strategy<Value = GpuCommand>
         0.0f32..24.0,
         0.0f32..8.0,
         arb_kind(),
-        0u8..=max_clip,
-        0u8..=max_xform,
+        0u16..=max_clip,
+        0u16..=max_xform,
     )
         .prop_map(
             |((x, y, w, h), (r, g, b, a), p0, p1, kind, clip, xform)| GpuCommand {
@@ -73,8 +73,8 @@ enum StampOp {
     Stamp {
         key: u8,
         offset: [f32; 2],
-        clip: u8,
-        xform: u8,
+        clip: u16,
+        xform: u16,
         count: u8,
     },
     NextFrame,
@@ -83,7 +83,7 @@ enum StampOp {
 
 fn arb_stamp_op() -> impl Strategy<Value = StampOp> {
     prop_oneof![
-        8 => (0u8..16, -200.0f32..200.0, -200.0f32..200.0, 0u8..=8, 0u8..=16, 1u8..4).prop_map(
+        8 => (0u8..16, -200.0f32..200.0, -200.0f32..200.0, 0u16..=1023, 0u16..=1023, 1u8..4).prop_map(
             |(key, dx, dy, clip, xform, count)| StampOp::Stamp {
                 key,
                 offset: [dx, dy],
@@ -128,11 +128,11 @@ proptest! {
     #[test]
     fn pbt_pack_cmd_flags_round_trip(
         kind in 0u8..16,
-        clip in 0u8..16,
-        xform in 0u8..32,
+        clip in 0u16..=1023,
+        xform in 0u16..=1023,
         extra_high in any::<u32>(),
     ) {
-        let extra = extra_high & !0x1FFF;
+        let extra = extra_high & !0x00FF_FFFF;
         let packed = pack_cmd_flags(kind, clip, xform, extra);
         prop_assert_eq!(unpack_cmd_flags(packed), (kind, usize::from(clip), usize::from(xform), extra));
     }
@@ -258,8 +258,8 @@ proptest! {
                     }
                     active_keys.insert(key);
                     for cmd in &out[before..] {
-                        prop_assert_eq!(cmd.clip_index(), usize::from(clip & 0x0F));
-                        prop_assert_eq!(cmd.xform_index(), usize::from(xform & 0x1F));
+                        prop_assert_eq!(cmd.clip_index(), usize::from(clip & 0x3FF));
+                        prop_assert_eq!(cmd.xform_index(), usize::from(xform & 0x3FF));
                     }
                 }
                 StampOp::NextFrame => {
@@ -324,16 +324,15 @@ proptest! {
         let mut frame = GpuFrameData::default();
 
         canvas.begin_frame();
-        canvas.clip_rects[0] = [0.0, 0.0, w as f32, h as f32];
-        canvas.clip_radii[0] = clip_r;
-        canvas.clip_count = 1;
+        let clip_idx = canvas.push_clip([0.0, 0.0, w as f32, h as f32], clip_r);
+        prop_assert_eq!(clip_idx, 1);
         canvas.commands.extend_from_slice(&cmds);
 
         let s1 = canvas.commit_into(w, h, &mut glyphs, None, None, &mut frame);
         prop_assert!(s1.dirty_tiles > 0);
         prop_assert_eq!(frame.clip_radii[0], clip_r);
-        prop_assert!(canvas.clip_rects.len() == MAX_CLIP_RECTS);
-        prop_assert!(canvas.xforms.len() == MAX_XFORMS);
+        prop_assert!(MAX_CLIP_RECTS >= 1023);
+        prop_assert!(MAX_XFORMS >= 1023);
 
         let ptr = frame.commands.as_ptr();
         let s2 = canvas.commit_into(w, h, &mut glyphs, None, None, &mut frame);

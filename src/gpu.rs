@@ -1,14 +1,12 @@
 use bytemuck::{Pod, Zeroable};
 
 use crate::atlas::{AtlasUpload, GpuGlyphCurve};
-use crate::tiler::{GpuCommand, GpuTile, MAX_XFORMS};
+use crate::tiler::{GpuCommand, GpuTile};
 
 pub const TILE_PAINT_WGSL: &str = include_str!("shaders/tile_paint.wgsl");
 pub const COMPOSITE_WGSL: &str = include_str!("shaders/composite.wgsl");
 
 const CACHE_BUCKET_PX: u32 = 512;
-
-pub const MAX_CLIP_RECTS: usize = 8;
 
 #[repr(C)]
 #[derive(Clone, Copy, Pod, Zeroable)]
@@ -18,13 +16,21 @@ struct ScreenParams {
     icon_atlas_w: u32,
     icon_atlas_h: u32,
     debug_flags: u32,
-    _pad: [u32; 3],
-    clip_rects: [[f32; 4]; MAX_CLIP_RECTS],
-    clip_radii: [[f32; 4]; MAX_CLIP_RECTS / 4],
-    xforms: [[f32; 4]; MAX_XFORMS],
+    clip_count: u32,
+    xform_count: u32,
+    _pad: u32,
 }
 
-const _: () = assert!(std::mem::size_of::<ScreenParams>() == 448);
+const _: () = assert!(std::mem::size_of::<ScreenParams>() == 32);
+
+#[repr(C)]
+#[derive(Clone, Copy, Pod, Zeroable)]
+struct GpuClipRect {
+    rect: [f32; 4],
+    radius_pad: [f32; 4],
+}
+
+const _: () = assert!(std::mem::size_of::<GpuClipRect>() == 32);
 
 /// Snapshot of a tiled UI draw pass ready for GPU upload and compositing.
 #[derive(Clone, Default)]
@@ -33,9 +39,9 @@ pub struct GpuFrameData {
     pub height_px: u32,
     pub visible: bool,
     pub commands: Vec<GpuCommand>,
-    pub clip_rects: [[f32; 4]; MAX_CLIP_RECTS],
-    pub clip_radii: [f32; MAX_CLIP_RECTS],
-    pub xforms: [[f32; 4]; MAX_XFORMS],
+    pub clip_rects: Vec<[f32; 4]>,
+    pub clip_radii: Vec<f32>,
+    pub xforms: Vec<[f32; 4]>,
     pub dirty_tiles: Vec<GpuTile>,
     pub tile_cmd_indices: Vec<u32>,
     pub glyph_curves_version: u64,
@@ -59,6 +65,11 @@ pub struct TiledGpuRenderer {
     tile_cap: usize,
     index_buf: wgpu::Buffer,
     index_cap: usize,
+    clip_buf: wgpu::Buffer,
+    clip_cap: usize,
+    clip_scratch: Vec<GpuClipRect>,
+    xform_buf: wgpu::Buffer,
+    xform_cap: usize,
 
     glyph_curve_buf: wgpu::Buffer,
     glyph_curve_cap: usize,
@@ -153,6 +164,8 @@ impl TiledGpuRenderer {
                     ty: wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Filtering),
                     count: None,
                 },
+                storage_read_entry(9),
+                storage_read_entry(10),
             ],
         });
 
@@ -194,6 +207,8 @@ impl TiledGpuRenderer {
         let cmd_cap = 1024;
         let tile_cap = 4096;
         let index_cap = 16384;
+        let clip_cap = 32;
+        let xform_cap = 32;
         let glyph_curve_cap = 8192;
         let cmd_buf = create_storage_buf(
             device,
@@ -209,6 +224,16 @@ impl TiledGpuRenderer {
             device,
             "tiled_ui_indices",
             index_cap * std::mem::size_of::<u32>(),
+        );
+        let clip_buf = create_storage_buf(
+            device,
+            "tiled_ui_clips",
+            clip_cap * std::mem::size_of::<GpuClipRect>(),
+        );
+        let xform_buf = create_storage_buf(
+            device,
+            "tiled_ui_xforms",
+            xform_cap * std::mem::size_of::<[f32; 4]>(),
         );
         let glyph_curve_buf = create_storage_buf(
             device,
@@ -246,6 +271,8 @@ impl TiledGpuRenderer {
                 cache_view: &cache_view,
                 image_view: &fallback_image_view,
                 image_sampler: &image_sampler,
+                clip_buf: &clip_buf,
+                xform_buf: &xform_buf,
             },
         );
         let composite_bg = create_composite_bg(device, &composite_bgl, &cache_srgb_view);
@@ -263,6 +290,11 @@ impl TiledGpuRenderer {
             tile_cap,
             index_buf,
             index_cap,
+            clip_buf,
+            clip_cap,
+            clip_scratch: Vec::with_capacity(clip_cap),
+            xform_buf,
+            xform_cap,
             glyph_curve_buf,
             glyph_curve_cap,
             uploaded_glyph_version: 0,
@@ -370,6 +402,24 @@ impl TiledGpuRenderer {
             );
             rebuild_bg = true;
         }
+        if frame.clip_rects.len() > self.clip_cap {
+            self.clip_cap = frame.clip_rects.len().next_power_of_two();
+            self.clip_buf = create_storage_buf(
+                device,
+                "tiled_ui_clips",
+                self.clip_cap * std::mem::size_of::<GpuClipRect>(),
+            );
+            rebuild_bg = true;
+        }
+        if frame.xforms.len() > self.xform_cap {
+            self.xform_cap = frame.xforms.len().next_power_of_two();
+            self.xform_buf = create_storage_buf(
+                device,
+                "tiled_ui_xforms",
+                self.xform_cap * std::mem::size_of::<[f32; 4]>(),
+            );
+            rebuild_bg = true;
+        }
         if rebuild_bg {
             self.rebuild_compute_bg(device, aux_view);
         }
@@ -380,23 +430,9 @@ impl TiledGpuRenderer {
             icon_atlas_w: self.icon_dims.0,
             icon_atlas_h: self.icon_dims.1,
             debug_flags,
-            _pad: [0; 3],
-            clip_rects: frame.clip_rects,
-            clip_radii: [
-                [
-                    frame.clip_radii[0],
-                    frame.clip_radii[1],
-                    frame.clip_radii[2],
-                    frame.clip_radii[3],
-                ],
-                [
-                    frame.clip_radii[4],
-                    frame.clip_radii[5],
-                    frame.clip_radii[6],
-                    frame.clip_radii[7],
-                ],
-            ],
-            xforms: frame.xforms,
+            clip_count: frame.clip_rects.len() as u32,
+            xform_count: frame.xforms.len() as u32,
+            _pad: 0,
         };
         queue.write_buffer(&self.screen_buf, 0, bytemuck::bytes_of(&params));
         if !frame.commands.is_empty() {
@@ -409,6 +445,20 @@ impl TiledGpuRenderer {
                 0,
                 bytemuck::cast_slice(&frame.tile_cmd_indices),
             );
+        }
+        if !frame.clip_rects.is_empty() {
+            self.clip_scratch.clear();
+            for (index, &rect) in frame.clip_rects.iter().enumerate() {
+                let radius = frame.clip_radii.get(index).copied().unwrap_or(0.0);
+                self.clip_scratch.push(GpuClipRect {
+                    rect,
+                    radius_pad: [radius, 0.0, 0.0, 0.0],
+                });
+            }
+            queue.write_buffer(&self.clip_buf, 0, bytemuck::cast_slice(&self.clip_scratch));
+        }
+        if !frame.xforms.is_empty() {
+            queue.write_buffer(&self.xform_buf, 0, bytemuck::cast_slice(&frame.xforms));
         }
     }
 
@@ -496,6 +546,8 @@ impl TiledGpuRenderer {
                 cache_view: &self.cache_view,
                 image_view,
                 image_sampler: &self.image_sampler,
+                clip_buf: &self.clip_buf,
+                xform_buf: &self.xform_buf,
             },
         );
     }
@@ -705,6 +757,8 @@ struct ComputeBindings<'a> {
     cache_view: &'a wgpu::TextureView,
     image_view: &'a wgpu::TextureView,
     image_sampler: &'a wgpu::Sampler,
+    clip_buf: &'a wgpu::Buffer,
+    xform_buf: &'a wgpu::Buffer,
 }
 
 fn create_compute_bg(
@@ -751,6 +805,14 @@ fn create_compute_bg(
             wgpu::BindGroupEntry {
                 binding: 8,
                 resource: wgpu::BindingResource::Sampler(b.image_sampler),
+            },
+            wgpu::BindGroupEntry {
+                binding: 9,
+                resource: b.clip_buf.as_entire_binding(),
+            },
+            wgpu::BindGroupEntry {
+                binding: 10,
+                resource: b.xform_buf.as_entire_binding(),
             },
         ],
     })

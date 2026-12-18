@@ -5,10 +5,9 @@ use taffy::prelude::*;
 
 use crate::atlas::{FontId, GlyphAtlas, IconAtlas, TextLayoutCache, TextShadow};
 use crate::color::WHITE;
-use crate::gpu::MAX_CLIP_RECTS;
 use crate::tiler::{
     FLAG_SURFACE_SHADE, GpuCommand, KIND_BADGE_SHAPE, KIND_CIRCLE, KIND_ICON, KIND_IMAGE,
-    KIND_ROUNDED_RECT, KIND_SOFT_SHADOW, MAX_XFORMS, pack_cmd_flags,
+    KIND_ROUNDED_RECT, KIND_SOFT_SHADOW, MAX_CLIP_RECTS, MAX_XFORMS, pack_cmd_flags,
 };
 
 /// Platform-agnostic mouse cursor hint requested by interactive UI elements.
@@ -498,7 +497,7 @@ pub enum Widget<A, H, M, I, C = ()> {
 pub struct NodeState {
     pub rect: LogicalRect,
     pub child_scale: f32,
-    pub clip_index: u8,
+    pub clip_index: u16,
     pub in_scrollable: bool,
 }
 
@@ -577,10 +576,9 @@ pub struct HoveredTarget<H> {
 /// Mutable engine state shared across a layout solve + command emission pass.
 pub struct LayoutPass<'a, A, M, I> {
     pub commands: &'a mut Vec<GpuCommand>,
-    pub clip_rects: &'a mut [[f32; 4]; MAX_CLIP_RECTS],
-    pub clip_count: &'a mut usize,
-    pub xforms: &'a mut [[f32; 4]; MAX_XFORMS],
-    pub xform_count: &'a mut usize,
+    pub clip_rects: &'a mut Vec<[f32; 4]>,
+    pub clip_radii: &'a mut Vec<f32>,
+    pub xforms: &'a mut Vec<[f32; 4]>,
     pub glyphs: &'a mut GlyphAtlas,
     pub icons: &'a IconAtlas<I>,
     pub actions: &'a mut Vec<A>,
@@ -606,14 +604,14 @@ pub struct LayoutPass<'a, A, M, I> {
 }
 
 impl<A, M: Copy + Eq, I> LayoutPass<'_, A, M, I> {
-    pub fn pointer_in_rect(&self, rect: LogicalRect, clip_index: u8) -> bool {
+    pub fn pointer_in_rect(&self, rect: LogicalRect, clip_index: u16) -> bool {
         let Some(logical) = self.cursor_logical else {
             return false;
         };
         if !rect.contains(logical) {
             return false;
         }
-        if clip_index > 0 && usize::from(clip_index) <= MAX_CLIP_RECTS {
+        if clip_index > 0 && usize::from(clip_index) <= self.clip_rects.len() {
             let Some([px, py]) = self.cursor_px else {
                 return false;
             };
@@ -625,12 +623,11 @@ impl<A, M: Copy + Eq, I> LayoutPass<'_, A, M, I> {
         true
     }
 
-    pub fn push_xform(&mut self, center_px: [f32; 2], angle_rad: f32) -> u8 {
-        if angle_rad.abs() > 1e-4 && *self.xform_count < self.xforms.len() {
-            let slot = *self.xform_count;
-            self.xforms[slot] = [center_px[0], center_px[1], angle_rad.cos(), angle_rad.sin()];
-            *self.xform_count += 1;
-            (slot + 1) as u8
+    pub fn push_xform(&mut self, center_px: [f32; 2], angle_rad: f32) -> u16 {
+        if angle_rad.abs() > 1e-4 && self.xforms.len() < MAX_XFORMS {
+            self.xforms
+                .push([center_px[0], center_px[1], angle_rad.cos(), angle_rad.sin()]);
+            self.xforms.len() as u16
         } else {
             0
         }
@@ -893,7 +890,7 @@ where
         mut self,
         max_w: f32,
         max_h: f32,
-        clip_index: u8,
+        clip_index: u16,
         pass: &mut LayoutPass<'_, A, M, I>,
         anchor: impl FnOnce(f32, f32) -> [f32; 2],
         mut emit_custom: impl FnMut(&C, NodeState, &mut LayoutPass<'_, A, M, I>),
@@ -979,7 +976,7 @@ struct WalkState {
     child_scale_center: [f32; 2],
     child_lift_y: f32,
     vertical_recenter_in: Option<LogicalRect>,
-    clip_index: u8,
+    clip_index: u16,
     in_scrollable: bool,
 }
 
@@ -1331,7 +1328,9 @@ fn emit_node<A, H, M, I, C>(
                     scrollbar_thumb = Some((thumb_y, thumb_h));
                 }
             }
-            if (props.scroll_vertical || props.clip_children) && *pass.clip_count < MAX_CLIP_RECTS {
+            if (props.scroll_vertical || props.clip_children)
+                && pass.clip_rects.len() < MAX_CLIP_RECTS
+            {
                 let s = pass.scale;
                 let mut clip = [rect.x * s, rect.y * s, rect.w * s, rect.h * s];
                 if state.clip_index > 0 {
@@ -1342,10 +1341,9 @@ fn emit_node<A, H, M, I, C>(
                     let y1 = (clip[1] + clip[3]).min(parent[1] + parent[3]);
                     clip = [x0, y0, (x1 - x0).max(0.0), (y1 - y0).max(0.0)];
                 }
-                let slot = *pass.clip_count;
-                pass.clip_rects[slot] = clip;
-                *pass.clip_count += 1;
-                child_clip_index = (slot + 1) as u8;
+                pass.clip_rects.push(clip);
+                pass.clip_radii.push((props.radius * s).max(0.0));
+                child_clip_index = pass.clip_rects.len() as u16;
             }
 
             let hides_child_when_idle = !pointer_over
@@ -1564,7 +1562,7 @@ pub fn emit_soft_shadow(
     blur: f32,
     offset_y: f32,
     color: [f32; 4],
-    clip_index: u8,
+    clip_index: u16,
     scale: f32,
     vp_logical: [f32; 2],
 ) {

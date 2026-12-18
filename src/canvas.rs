@@ -2,9 +2,9 @@ use std::collections::HashMap;
 use std::hash::Hash;
 
 use crate::atlas::{AtlasUpload, GlyphAtlas};
-use crate::gpu::{GpuFrameData, MAX_CLIP_RECTS};
+use crate::gpu::GpuFrameData;
 use crate::layout::CursorIcon;
-use crate::tiler::{GpuCommand, MAX_XFORMS, TileGrid, TileStats};
+use crate::tiler::{GpuCommand, MAX_CLIP_RECTS, MAX_XFORMS, TileGrid, TileStats};
 
 const MAX_STAMP_CACHE_ENTRIES: usize = 512;
 
@@ -15,11 +15,9 @@ const MAX_STAMP_CACHE_ENTRIES: usize = 512;
 pub struct TiledCanvas {
     pub tiler: TileGrid,
     pub commands: Vec<GpuCommand>,
-    pub clip_rects: [[f32; 4]; MAX_CLIP_RECTS],
-    pub clip_radii: [f32; MAX_CLIP_RECTS],
-    pub clip_count: usize,
-    pub xforms: [[f32; 4]; MAX_XFORMS],
-    pub xform_count: usize,
+    pub clip_rects: Vec<[f32; 4]>,
+    pub clip_radii: Vec<f32>,
+    pub xforms: Vec<[f32; 4]>,
     prev_cursor: CursorIcon,
 }
 
@@ -34,22 +32,40 @@ impl TiledCanvas {
         Self {
             tiler: TileGrid::default(),
             commands: Vec::with_capacity(command_capacity),
-            clip_rects: [[0.0; 4]; MAX_CLIP_RECTS],
-            clip_radii: [0.0; MAX_CLIP_RECTS],
-            clip_count: 0,
-            xforms: [[0.0; 4]; MAX_XFORMS],
-            xform_count: 0,
+            clip_rects: Vec::with_capacity(16),
+            clip_radii: Vec::with_capacity(16),
+            xforms: Vec::with_capacity(16),
             prev_cursor: CursorIcon::Default,
         }
     }
 
     pub fn begin_frame(&mut self) {
         self.commands.clear();
-        self.clip_rects = [[0.0; 4]; MAX_CLIP_RECTS];
-        self.clip_radii = [0.0; MAX_CLIP_RECTS];
-        self.clip_count = 0;
-        self.xforms = [[0.0; 4]; MAX_XFORMS];
-        self.xform_count = 0;
+        self.clip_rects.clear();
+        self.clip_radii.clear();
+        self.xforms.clear();
+    }
+
+    /// Appends a clip rect with optional corner radius (`0.0` = sharp scissor) and returns its
+    /// 1-based clip index, or `0` if `MAX_CLIP_RECTS` is reached.
+    pub fn push_clip(&mut self, rect_px: [f32; 4], corner_radius_px: f32) -> u16 {
+        if self.clip_rects.len() >= MAX_CLIP_RECTS {
+            return 0;
+        }
+        self.clip_rects.push(rect_px);
+        self.clip_radii.push(corner_radius_px.max(0.0));
+        self.clip_rects.len() as u16
+    }
+
+    /// Appends a rotated 2D transform around `center_px` and returns its 1-based transform index,
+    /// or `0` if `angle_rad` is near zero or `MAX_XFORMS` is reached.
+    pub fn push_xform(&mut self, center_px: [f32; 2], angle_rad: f32) -> u16 {
+        if angle_rad.abs() <= 1e-4 || self.xforms.len() >= MAX_XFORMS {
+            return 0;
+        }
+        self.xforms
+            .push([center_px[0], center_px[1], angle_rad.cos(), angle_rad.sin()]);
+        self.xforms.len() as u16
     }
 
     /// ARC-style retained platform state diff: returns `Some(current)` only when the requested
@@ -92,9 +108,9 @@ impl TiledCanvas {
                 height_px,
                 visible: false,
                 commands: Vec::new(),
-                clip_rects: [[0.0; 4]; MAX_CLIP_RECTS],
-                clip_radii: [0.0; MAX_CLIP_RECTS],
-                xforms: [[0.0; 4]; MAX_XFORMS],
+                clip_rects: Vec::new(),
+                clip_radii: Vec::new(),
+                xforms: Vec::new(),
                 dirty_tiles: Vec::new(),
                 tile_cmd_indices: Vec::new(),
                 glyph_curves_version: 0,
@@ -114,9 +130,9 @@ impl TiledCanvas {
                 height_px,
                 visible: true,
                 commands: Vec::new(),
-                clip_rects: self.clip_rects,
-                clip_radii: self.clip_radii,
-                xforms: self.xforms,
+                clip_rects: self.clip_rects.clone(),
+                clip_radii: self.clip_radii.clone(),
+                xforms: self.xforms.clone(),
                 dirty_tiles: Vec::new(),
                 tile_cmd_indices: Vec::new(),
                 glyph_curves_version: 0,
@@ -168,8 +184,8 @@ impl TiledCanvas {
             width_px,
             height_px,
             &self.commands,
-            &self.clip_rects[..self.clip_count],
-            &self.xforms[..self.xform_count],
+            &self.clip_rects,
+            &self.xforms,
         );
 
         let (glyph_curves_version, glyph_curves) = match glyphs.take_curve_upload() {
@@ -185,9 +201,12 @@ impl TiledCanvas {
         if !no_dirty {
             out.commands.extend_from_slice(&self.commands);
         }
-        out.clip_rects = self.clip_rects;
-        out.clip_radii = self.clip_radii;
-        out.xforms = self.xforms;
+        out.clip_rects.clear();
+        out.clip_rects.extend_from_slice(&self.clip_rects);
+        out.clip_radii.clear();
+        out.clip_radii.extend_from_slice(&self.clip_radii);
+        out.xforms.clear();
+        out.xforms.extend_from_slice(&self.xforms);
         out.dirty_tiles.clear();
         out.dirty_tiles.extend_from_slice(self.tiler.dirty_tiles());
         out.tile_cmd_indices.clear();
@@ -288,8 +307,8 @@ impl<K: Eq + Hash> CommandStampCache<K> {
         key: K,
         out: &mut Vec<GpuCommand>,
         offset_px: [f32; 2],
-        clip_index: u8,
-        xform_index: u8,
+        clip_index: u16,
+        xform_index: u16,
         build: impl FnOnce(&mut Vec<GpuCommand>),
     ) {
         self.stamp_scaled_or_build(key, out, 1.0, offset_px, clip_index, xform_index, build);
@@ -304,8 +323,8 @@ impl<K: Eq + Hash> CommandStampCache<K> {
         out: &mut Vec<GpuCommand>,
         scale: f32,
         offset_px: [f32; 2],
-        clip_index: u8,
-        xform_index: u8,
+        clip_index: u16,
+        xform_index: u16,
         build: impl FnOnce(&mut Vec<GpuCommand>),
     ) {
         let [dx, dy] = offset_px;

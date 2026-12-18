@@ -52,7 +52,7 @@ pub struct TextEmitOptions {
     pub origin_y_px: f32,
     pub size_px: f32,
     pub color_linear: [f32; 4],
-    pub clip_index: u8,
+    pub clip_index: u16,
     pub shadow: Option<TextShadow>,
 }
 

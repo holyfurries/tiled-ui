@@ -5,16 +5,14 @@ struct ScreenParams {
     icon_atlas_h: u32,
     // bit 0: dirty-tile heatmap overlay enabled; bits 1..2: frame parity (0..3)
     debug_flags: u32,
-    _pad0: u32,
-    _pad1: u32,
-    _pad2: u32,
-    // Up to 8 scissor clip rects (x, y, w, h) in physical pixels; flags bits 4..7 = 1..=8 (0 = none).
-    clip_rects: array<vec4<f32>, 8>,
-    // Optional corner radii (px) for each clip rect (0 = sharp scissor, >0 = antialiased rounded-rect SDF clip).
-    clip_radii: array<vec4<f32>, 2>,
-    // Up to 16 rotated 2D transforms (center_x_px, center_y_px, cos_angle, sin_angle);
-    // flags bits 8..12 = 1..=16 (0 = upright).
-    xforms: array<vec4<f32>, 16>,
+    clip_count: u32,
+    xform_count: u32,
+    _pad: u32,
+}
+
+struct ClipRect {
+    rect: vec4<f32>,
+    radius_pad: vec4<f32>,
 }
 
 struct Command {
@@ -61,6 +59,8 @@ struct GlyphCurve {
 @group(0) @binding(6) var out_cache: texture_storage_2d<rgba8unorm, write>;
 @group(0) @binding(7) var image_atlas: texture_2d<f32>;
 @group(0) @binding(8) var image_sampler: sampler;
+@group(0) @binding(9) var<storage, read> clip_rects: array<ClipRect>;
+@group(0) @binding(10) var<storage, read> xforms: array<vec4<f32>>;
 
 fn srgb_to_linear_ch(c: f32) -> f32 {
     return select(pow((c + 0.055) / 1.055, 2.4), c / 12.92, c <= 0.04045);
@@ -262,15 +262,15 @@ fn main(
             for (var j = 0u; j < batch_len; j = j + 1u) {
                 let cmd = wg_cmds[j];
                 let flags = cmd.flags;
-                let clip_idx = (flags >> 4u) & 15u;
+                let clip_idx = (flags >> 4u) & 0x3FFu;
                 var clip_cov = 1.0;
-                if (clip_idx > 0u && clip_idx <= 8u) {
-                    let ci = clip_idx - 1u;
-                    let cr = screen.clip_rects[ci];
+                if (clip_idx > 0u && clip_idx <= screen.clip_count) {
+                    let clip = clip_rects[clip_idx - 1u];
+                    let cr = clip.rect;
                     if (p.x < cr.x || p.y < cr.y || p.x > cr.x + cr.z || p.y > cr.y + cr.w) {
                         continue;
                     }
-                    let clip_r = screen.clip_radii[ci >> 2u][ci & 3u];
+                    let clip_r = clip.radius_pad.x;
                     if (clip_r > 0.0) {
                         let chalf = cr.zw * 0.5;
                         let cd = sd_rounded_box(p - (cr.xy + chalf), chalf, clip_r);
@@ -280,10 +280,10 @@ fn main(
                         }
                     }
                 }
-                let xform_idx = (flags >> 8u) & 31u;
+                let xform_idx = (flags >> 14u) & 0x3FFu;
                 var q_px = p;
-                if (xform_idx > 0u && xform_idx <= 16u) {
-                    let xf = screen.xforms[xform_idx - 1u];
+                if (xform_idx > 0u && xform_idx <= screen.xform_count) {
+                    let xf = xforms[xform_idx - 1u];
                     let rel = p - xf.xy;
                     q_px = xf.xy + vec2<f32>(
                         rel.x * xf.z + rel.y * xf.w,
@@ -309,7 +309,7 @@ fn main(
                     if (alpha > 0.0) {
                         let border_px = cmd.p1;
                         var fill_col = cmd.fill;
-                        if ((flags & 8192u) != 0u) {
+                        if ((flags & 0x01000000u) != 0u) {
                             // Subtle vertical surface gradient, gentle side vignette, and neutral top bevel.
                             let uv = clamp((rel + half_size) / max(cmd.rect.zw, vec2<f32>(1.0)), vec2<f32>(0.0), vec2<f32>(1.0));
                             let v_grad = mix(1.045, 0.925, uv.y);
@@ -321,7 +321,7 @@ fn main(
                         if (border_px > 0.0) {
                             let interior = clamp(-d - border_px + 0.5, 0.0, 1.0);
                             col = mix(cmd.extra, fill_col, interior);
-                            if ((flags & 8192u) != 0u) {
+                            if ((flags & 0x01000000u) != 0u) {
                                 let top_glint = (1.0 - smoothstep(border_px, border_px + 1.6, rel.y + half_size.y)) * interior;
                                 col = vec4<f32>(col.rgb + vec3<f32>(0.055) * top_glint, col.a);
                             }

@@ -1,7 +1,8 @@
 use bytemuck::{Pod, Zeroable};
 
 pub const TILE_SIZE: u32 = 16;
-pub const MAX_XFORMS: usize = 16;
+pub const MAX_CLIP_RECTS: usize = 1023;
+pub const MAX_XFORMS: usize = 1023;
 
 pub const KIND_ROUNDED_RECT: u8 = 0;
 pub const KIND_GLYPH: u8 = 1;
@@ -14,22 +15,22 @@ pub const KIND_ROTATED_RECT: u8 = 7;
 pub const KIND_CHEVRON: u8 = 8;
 
 /// Enables subtle vertical surface shading, gentle side vignette, and top bevel on rounded rects.
-pub const FLAG_SURFACE_SHADE: u32 = 1 << 13;
+pub const FLAG_SURFACE_SHADE: u32 = 1 << 24;
 
 #[inline]
-pub const fn pack_cmd_flags(kind: u8, clip_index: u8, xform_index: u8, extra_bits: u32) -> u32 {
+pub const fn pack_cmd_flags(kind: u8, clip_index: u16, xform_index: u16, extra_bits: u32) -> u32 {
     (kind as u32 & 0x0F)
-        | ((clip_index as u32 & 0x0F) << 4)
-        | ((xform_index as u32 & 0x1F) << 8)
-        | extra_bits
+        | ((clip_index as u32 & 0x3FF) << 4)
+        | ((xform_index as u32 & 0x3FF) << 14)
+        | (extra_bits & !0x00FF_FFFF)
 }
 
 #[inline]
 pub const fn unpack_cmd_flags(flags: u32) -> (u8, usize, usize, u32) {
     let kind = (flags & 0x0F) as u8;
-    let clip = ((flags >> 4) & 0x0F) as usize;
-    let xform = ((flags >> 8) & 0x1F) as usize;
-    let extra = flags & !0x1FFF;
+    let clip = ((flags >> 4) & 0x3FF) as usize;
+    let xform = ((flags >> 14) & 0x3FF) as usize;
+    let extra = flags & !0x00FF_FFFF;
     (kind, clip, xform, extra)
 }
 
@@ -64,28 +65,28 @@ impl GpuCommand {
 
     #[inline]
     pub const fn clip_index(&self) -> usize {
-        ((self.flags >> 4) & 0x0F) as usize
+        ((self.flags >> 4) & 0x3FF) as usize
     }
 
     #[inline]
     pub const fn xform_index(&self) -> usize {
-        ((self.flags >> 8) & 0x1F) as usize
+        ((self.flags >> 14) & 0x3FF) as usize
     }
 
     #[inline]
     pub const fn extra_flags(&self) -> u32 {
-        self.flags & !0x1FFF
+        self.flags & !0x00FF_FFFF
     }
 
     #[inline]
-    pub const fn with_clip(mut self, clip_index: u8) -> Self {
-        self.flags = (self.flags & !(0x0F << 4)) | ((clip_index as u32 & 0x0F) << 4);
+    pub const fn with_clip(mut self, clip_index: u16) -> Self {
+        self.flags = (self.flags & !(0x3FF << 4)) | ((clip_index as u32 & 0x3FF) << 4);
         self
     }
 
     #[inline]
-    pub const fn with_xform(mut self, xform_index: u8) -> Self {
-        self.flags = (self.flags & !(0x1F << 8)) | ((xform_index as u32 & 0x1F) << 8);
+    pub const fn with_xform(mut self, xform_index: u16) -> Self {
+        self.flags = (self.flags & !(0x3FF << 14)) | ((xform_index as u32 & 0x3FF) << 14);
         self
     }
 
