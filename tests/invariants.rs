@@ -332,9 +332,23 @@ proptest! {
         prop_assert!(MAX_XFORMS >= 1023);
 
         let ptr = frame.commands.as_ptr();
+        let tile_ptr = frame.dirty_tiles.as_ptr();
         let s2 = canvas.commit_into(w, h, &mut glyphs, None, None, &mut frame);
         prop_assert_eq!(s2.dirty_tiles, 0);
         prop_assert_eq!(frame.commands.as_ptr(), ptr);
+
+        let s3 = canvas.commit_unchanged_into(w, h, &mut frame);
+        prop_assert!(frame.visible);
+        prop_assert_eq!(s3.dirty_tiles, 0);
+        prop_assert_eq!(frame.commands.as_ptr(), ptr);
+        prop_assert_eq!(frame.dirty_tiles.as_ptr(), tile_ptr);
+
+        let s4 = canvas.commit_hidden_into(w, h, &mut frame);
+        prop_assert!(!frame.visible);
+        prop_assert_eq!(s4.dirty_tiles, 0);
+        prop_assert!(canvas.is_invalidated());
+        prop_assert_eq!(frame.commands.as_ptr(), ptr);
+        prop_assert_eq!(frame.dirty_tiles.as_ptr(), tile_ptr);
 
         // Cursor diff is idempotent on repeated calls.
         let _ = canvas.diff_cursor(CursorIcon::Pointer);

@@ -101,51 +101,72 @@ impl TiledCanvas {
 
     /// Returns a hidden frame payload and marks the tile cache dirty for the next visible frame.
     pub fn commit_hidden(&mut self, width_px: u32, height_px: u32) -> (GpuFrameData, TileStats) {
+        let mut frame = GpuFrameData::default();
+        let stats = self.commit_hidden_into(width_px, height_px, &mut frame);
+        (frame, stats)
+    }
+
+    /// Writes a hidden frame payload into a caller-reused [`GpuFrameData`] without dropping
+    /// backing `Vec` capacities, and marks the tile cache dirty for the next visible frame.
+    pub fn commit_hidden_into(
+        &mut self,
+        width_px: u32,
+        height_px: u32,
+        out: &mut GpuFrameData,
+    ) -> TileStats {
         self.tiler.invalidate();
-        (
-            GpuFrameData {
-                width_px,
-                height_px,
-                visible: false,
-                commands: Vec::new(),
-                clip_rects: Vec::new(),
-                clip_radii: Vec::new(),
-                xforms: Vec::new(),
-                dirty_tiles: Vec::new(),
-                tile_cmd_indices: Vec::new(),
-                glyph_curves_version: 0,
-                glyph_curves: None,
-                icon_atlas: None,
-                image_atlas: None,
-            },
-            TileStats::default(),
-        )
+        out.width_px = width_px;
+        out.height_px = height_px;
+        out.visible = false;
+        out.commands.clear();
+        out.clip_rects.clear();
+        out.clip_radii.clear();
+        out.xforms.clear();
+        out.dirty_tiles.clear();
+        out.tile_cmd_indices.clear();
+        out.glyph_curves_version = 0;
+        out.glyph_curves = None;
+        out.icon_atlas = None;
+        out.image_atlas = None;
+        TileStats::default()
     }
 
     /// Returns a visible zero-dirty-tile frame payload when the caller skipped layout on an idle frame.
     pub fn commit_unchanged(&self, width_px: u32, height_px: u32) -> (GpuFrameData, TileStats) {
-        (
-            GpuFrameData {
-                width_px,
-                height_px,
-                visible: true,
-                commands: Vec::new(),
-                clip_rects: self.clip_rects.clone(),
-                clip_radii: self.clip_radii.clone(),
-                xforms: self.xforms.clone(),
-                dirty_tiles: Vec::new(),
-                tile_cmd_indices: Vec::new(),
-                glyph_curves_version: 0,
-                glyph_curves: None,
-                icon_atlas: None,
-                image_atlas: None,
-            },
-            TileStats {
-                total_tiles: self.tiler.total_tiles(),
-                dirty_tiles: 0,
-                command_count: self.commands.len() as u32,
-            },
-        )
+        let mut frame = GpuFrameData::default();
+        let stats = self.commit_unchanged_into(width_px, height_px, &mut frame);
+        (frame, stats)
+    }
+
+    /// Writes a visible zero-dirty-tile frame payload into a caller-reused [`GpuFrameData`]
+    /// without dropping backing `Vec` capacities.
+    pub fn commit_unchanged_into(
+        &self,
+        width_px: u32,
+        height_px: u32,
+        out: &mut GpuFrameData,
+    ) -> TileStats {
+        out.width_px = width_px;
+        out.height_px = height_px;
+        out.visible = true;
+        out.commands.clear();
+        out.clip_rects.clear();
+        out.clip_rects.extend_from_slice(&self.clip_rects);
+        out.clip_radii.clear();
+        out.clip_radii.extend_from_slice(&self.clip_radii);
+        out.xforms.clear();
+        out.xforms.extend_from_slice(&self.xforms);
+        out.dirty_tiles.clear();
+        out.tile_cmd_indices.clear();
+        out.glyph_curves_version = 0;
+        out.glyph_curves = None;
+        out.icon_atlas = None;
+        out.image_atlas = None;
+        TileStats {
+            total_tiles: self.tiler.total_tiles(),
+            dirty_tiles: 0,
+            command_count: self.commands.len() as u32,
+        }
     }
 
     /// Bins recorded commands into 16x16 tiles and packages any pending atlas/glyph uploads.
