@@ -61,6 +61,49 @@ pub struct GpuCommand {
 const _: () = assert!(std::mem::size_of::<GpuCommand>() == 64);
 
 impl GpuCommand {
+    /// Creates an axis-aligned rounded rectangle command with zero radius and no border.
+    #[inline]
+    pub const fn rounded_rect(rect_px: [f32; 4], fill_linear: [f32; 4]) -> Self {
+        Self {
+            rect: rect_px,
+            fill: fill_linear,
+            extra: [0.0; 4],
+            p0: 0.0,
+            p1: 0.0,
+            flags: pack_cmd_flags(KIND_ROUNDED_RECT, 0, 0, 0),
+            aux_rgba: 0,
+        }
+    }
+
+    /// Creates a circle command inscribed in `rect_px`.
+    #[inline]
+    pub const fn circle(rect_px: [f32; 4], fill_linear: [f32; 4]) -> Self {
+        Self {
+            rect: rect_px,
+            fill: fill_linear,
+            extra: [0.0; 4],
+            p0: 0.0,
+            p1: 0.0,
+            flags: pack_cmd_flags(KIND_CIRCLE, 0, 0, 0),
+            aux_rgba: 0,
+        }
+    }
+
+    /// Sets the corner radius in physical pixels (for [`KIND_ROUNDED_RECT`]).
+    #[inline]
+    pub const fn with_radius(mut self, radius_px: f32) -> Self {
+        self.p0 = radius_px;
+        self
+    }
+
+    /// Sets the border width in physical pixels and linear RGBA border color.
+    #[inline]
+    pub const fn with_border(mut self, border_px: f32, border_linear: [f32; 4]) -> Self {
+        self.p1 = border_px;
+        self.extra = border_linear;
+        self
+    }
+
     #[inline]
     pub const fn kind(&self) -> u8 {
         (self.flags & 0x0F) as u8

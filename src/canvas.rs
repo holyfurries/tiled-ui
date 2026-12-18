@@ -46,6 +46,26 @@ impl TiledCanvas {
         self.xforms.clear();
     }
 
+    /// Appends a single [`GpuCommand`] and returns `&mut Self` for fluent chaining.
+    #[inline]
+    pub fn draw(&mut self, command: GpuCommand) -> &mut Self {
+        self.commands.push(command);
+        self
+    }
+
+    /// Pushes a clip rect with optional corner radius (`0.0` = sharp scissor) and invokes `draw_fn`
+    /// with the active 1-based clip index.
+    #[inline]
+    pub fn with_clip<R>(
+        &mut self,
+        rect_px: [f32; 4],
+        corner_radius_px: f32,
+        draw_fn: impl FnOnce(&mut Self, u16) -> R,
+    ) -> R {
+        let clip_index = self.push_clip(rect_px, corner_radius_px);
+        draw_fn(self, clip_index)
+    }
+
     /// Appends a clip rect with optional corner radius (`0.0` = sharp scissor) and returns its
     /// 1-based clip index, or `0` if `MAX_CLIP_RECTS` is reached.
     pub fn push_clip(&mut self, rect_px: [f32; 4], corner_radius_px: f32) -> u16 {

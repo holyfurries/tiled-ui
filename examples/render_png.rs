@@ -7,10 +7,7 @@ use std::io::BufWriter;
 use std::pin::pin;
 use std::task::{Context, Poll, Waker};
 
-use tiled_ui::{
-    GlyphAtlas, GpuCommand, GpuFrameData, KIND_ROUNDED_RECT, TiledCanvas, TiledGpuRenderer,
-    pack_cmd_flags,
-};
+use tiled_ui::{GlyphAtlas, GpuCommand, GpuFrameData, TiledCanvas, TiledGpuRenderer};
 
 fn main() {
     let width = 256u32;
@@ -49,15 +46,13 @@ fn main() {
     let mut frame = GpuFrameData::default();
 
     canvas.begin_frame();
-    let clip_idx = canvas.push_clip([24.0, 24.0, 208.0, 208.0], 28.0);
-    canvas.commands.push(GpuCommand {
-        rect: [16.0, 16.0, 224.0, 224.0],
-        fill: [0.12, 0.36, 0.72, 1.0],
-        extra: [0.85, 0.90, 1.0, 1.0],
-        p0: 24.0,
-        p1: 4.0,
-        flags: pack_cmd_flags(KIND_ROUNDED_RECT, clip_idx, 0, 0),
-        aux_rgba: 0,
+    canvas.with_clip([24.0, 24.0, 208.0, 208.0], 28.0, |canvas, clip| {
+        canvas.draw(
+            GpuCommand::rounded_rect([16.0, 16.0, 224.0, 224.0], [0.12, 0.36, 0.72, 1.0])
+                .with_radius(24.0)
+                .with_border(4.0, [0.85, 0.90, 1.0, 1.0])
+                .with_clip(clip),
+        );
     });
 
     let stats = canvas.commit_into(width, height, &mut glyphs, None, None, &mut frame);

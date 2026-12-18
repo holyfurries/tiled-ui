@@ -56,6 +56,38 @@ pub struct TextEmitOptions {
     pub shadow: Option<TextShadow>,
 }
 
+impl TextEmitOptions {
+    #[inline]
+    pub const fn new(
+        font_id: FontId,
+        origin_px: [f32; 2],
+        size_px: f32,
+        color_linear: [f32; 4],
+    ) -> Self {
+        Self {
+            font_id,
+            origin_x_px: origin_px[0],
+            origin_y_px: origin_px[1],
+            size_px,
+            color_linear,
+            clip_index: 0,
+            shadow: None,
+        }
+    }
+
+    #[inline]
+    pub const fn with_clip(mut self, clip_index: u16) -> Self {
+        self.clip_index = clip_index;
+        self
+    }
+
+    #[inline]
+    pub const fn with_shadow(mut self, shadow: TextShadow) -> Self {
+        self.shadow = Some(shadow);
+        self
+    }
+}
+
 /// One quadratic Bezier curve in normalized Y-down `[0, 1] x [0, 1]` glyph-box coordinates.
 /// Packed as 32 bytes (`p01 = (p0.x, p0.y, p1.x, p1.y)`, `p2 = (p2.x, p2.y, 0, 0)`).
 #[repr(C)]
