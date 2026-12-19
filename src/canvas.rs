@@ -53,6 +53,41 @@ impl TiledCanvas {
         self
     }
 
+    /// Draws an anti-aliased line segment from `start_px` to `end_px` with `thickness_px`.
+    pub fn draw_line(
+        &mut self,
+        start_px: [f32; 2],
+        end_px: [f32; 2],
+        thickness_px: f32,
+        color: crate::color::Color,
+        clip_index: u16,
+    ) -> &mut Self {
+        let dx = end_px[0] - start_px[0];
+        let dy = end_px[1] - start_px[1];
+        let length = dx.hypot(dy);
+        if length <= 1e-3 || thickness_px <= 0.0 {
+            return self;
+        }
+        let cx = (start_px[0] + end_px[0]) * 0.5;
+        let cy = (start_px[1] + end_px[1]) * 0.5;
+        let angle = dy.atan2(dx);
+        let xform = self.push_xform([cx, cy], angle);
+        let rect = [
+            cx - length * 0.5,
+            cy - thickness_px * 0.5,
+            length,
+            thickness_px,
+        ];
+        let mut cmd = GpuCommand::rounded_rect(rect, color)
+            .with_radius(thickness_px * 0.5)
+            .with_clip(clip_index);
+        if xform > 0 {
+            cmd = cmd.with_xform(xform);
+        }
+        self.commands.push(cmd);
+        self
+    }
+
     /// Pushes a clip rect with optional corner radius (`0.0` = sharp scissor) and invokes `draw_fn`
     /// with the active 1-based clip index.
     #[inline]

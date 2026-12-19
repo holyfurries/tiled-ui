@@ -21,6 +21,9 @@ pub enum CursorIcon {
     Grab,
     Grabbing,
     Text,
+    Crosshair,
+    ResizeHorizontal,
+    ResizeVertical,
 }
 
 /// Pointer, viewport, scroll, keyboard-navigation, and delta-time inputs for one UI frame.
