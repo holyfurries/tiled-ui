@@ -20,6 +20,15 @@ impl Color {
         Self(srgb_const(r, g, b, a))
     }
 
+    /// Converts an sRGB color with perceptual opacity `0.0..=1.0` to linear RGBA at compile time.
+    ///
+    /// Like [`Self::from_srgb`], except `opacity` is mapped via [`perceptual_alpha`] so dark
+    /// scrims and translucent overlays dim bright backgrounds intuitively on sRGB targets.
+    #[inline]
+    pub const fn from_srgb_perceptual(r: f32, g: f32, b: f32, opacity: f32) -> Self {
+        Self(srgb_const(r, g, b, perceptual_alpha(opacity)))
+    }
+
     /// Converts 8-bit sRGB channels (`0..=255`) to linear RGBA at compile time.
     #[inline]
     pub const fn from_srgb_u8(r: u8, g: u8, b: u8, a: u8) -> Self {
@@ -57,6 +66,14 @@ impl Color {
     #[inline]
     pub const fn with_alpha(mut self, alpha: f32) -> Self {
         self.0[3] = alpha;
+        self
+    }
+
+    /// Returns this color with its alpha channel set from a perceptual opacity (`0.0..=1.0`) via
+    /// [`perceptual_alpha`].
+    #[inline]
+    pub const fn with_perceptual_alpha(mut self, opacity: f32) -> Self {
+        self.0[3] = perceptual_alpha(opacity);
         self
     }
 
@@ -125,6 +142,23 @@ const fn srgb_ch(c: f32) -> f32 {
             i += 1;
         }
         (x * x * r * r) as f32
+    }
+}
+
+/// Converts a perceptual (sRGB-space) opacity `0.0..=1.0` to the linear alpha that dims a white
+/// background on an sRGB render target to `1.0 - opacity` perceived brightness.
+///
+/// Because `tiled-ui` composites in linear light onto sRGB surfaces, linear alpha `0.75` leaves a
+/// bright scene at ~56% sRGB brightness, whereas `perceptual_alpha(0.75)` (~`0.949`) leaves it at
+/// 25% sRGB brightness.
+#[inline]
+pub const fn perceptual_alpha(opacity: f32) -> f32 {
+    if opacity <= 0.0 {
+        0.0
+    } else if opacity >= 1.0 {
+        1.0
+    } else {
+        1.0 - srgb_ch(1.0 - opacity)
     }
 }
 

@@ -26,13 +26,13 @@ pub use wgpu31 as wgpu;
 pub use atlas::{
     AtlasLayerUpload, AtlasUpload, DEFAULT_ICON_ATLAS_H, DEFAULT_ICON_ATLAS_W,
     DEFAULT_THUMBNAIL_MAX_PX, FontId, GlyphAtlas, GpuGlyphCurve, IconAtlas, IconAtlasSpec,
-    IconRect, ImageAtlas, ImageAtlasSpec, TextEmitOptions, TextLayoutCache, TextShadow,
+    IconRect, ImageAtlas, ImageAtlasSpec, TextAlign, TextEmitOptions, TextLayoutCache, TextShadow,
     WrappedLine, decode_png_rgba, decode_rgba, downsample_rgba,
 };
 pub use canvas::{CommandStampCache, StampPlacement, TiledCanvas};
 pub use color::{
-    Color, WHITE, linear_to_srgb_u8, pack_linear_as_srgb_rgba8, srgb_const, srgb_u8_to_linear,
-    with_alpha,
+    Color, WHITE, linear_to_srgb_u8, pack_linear_as_srgb_rgba8, perceptual_alpha, srgb_const,
+    srgb_u8_to_linear, with_alpha,
 };
 pub use gpu::{COMPOSITE_WGSL, GpuFrameData, TILE_PAINT_WGSL};
 #[cfg(any(feature = "wgpu-30", feature = "wgpu-31"))]

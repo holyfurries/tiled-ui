@@ -44,6 +44,15 @@ impl TextShadow {
     }
 }
 
+/// Horizontal alignment for [`GlyphAtlas::emit_text`] relative to `origin_x_px`.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub enum TextAlign {
+    #[default]
+    Left,
+    Center,
+    Right,
+}
+
 /// Options for emitting a single line of GPU Bezier text via [`GlyphAtlas::emit_text`].
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct TextEmitOptions {
@@ -52,6 +61,7 @@ pub struct TextEmitOptions {
     pub origin_y_px: f32,
     pub size_px: f32,
     pub color: Color,
+    pub align: TextAlign,
     pub clip_index: u16,
     pub shadow: Option<TextShadow>,
 }
@@ -70,9 +80,16 @@ impl TextEmitOptions {
             origin_y_px: origin_px[1],
             size_px,
             color: color.into(),
+            align: TextAlign::Left,
             clip_index: 0,
             shadow: None,
         }
+    }
+
+    #[inline]
+    pub const fn with_align(mut self, align: TextAlign) -> Self {
+        self.align = align;
+        self
     }
 
     #[inline]
@@ -464,7 +481,13 @@ impl GlyphAtlas {
         let primary_metrics = self.metrics[usize::from(options.font_id.0)];
         let baseline_y_px =
             options.origin_y_px + (line_height_px + size_px * primary_metrics.cap_ratio) * 0.5;
-        let mut pen_x_px = options.origin_x_px;
+        let align_dx = match options.align {
+            TextAlign::Left => 0.0,
+            TextAlign::Center => -self.measure_width(options.font_id, text, size_px) * 0.5,
+            TextAlign::Right => -self.measure_width(options.font_id, text, size_px),
+        };
+        let start_x_px = options.origin_x_px + align_dx;
+        let mut pen_x_px = start_x_px;
         let mut prev_glyph: Option<(FontId, GlyphId)> = None;
         let flags = pack_cmd_flags(KIND_GLYPH, options.clip_index, 0, 0);
         let text_color = options.color.to_linear();
@@ -549,7 +572,7 @@ impl GlyphAtlas {
             pen_x_px += advance_px;
             prev_glyph = Some((resolved_font, glyph_id));
         }
-        pen_x_px - options.origin_x_px
+        pen_x_px - start_x_px
     }
 
     fn ensure_glyph(&mut self, font_id: FontId, glyph: GlyphId) -> CurveGlyph {

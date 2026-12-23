@@ -1,7 +1,8 @@
 use std::collections::HashMap;
 use std::hash::Hash;
 
-use crate::atlas::{AtlasUpload, GlyphAtlas};
+use crate::atlas::{AtlasUpload, GlyphAtlas, TextEmitOptions};
+use crate::color::Color;
 use crate::gpu::GpuFrameData;
 use crate::layout::CursorIcon;
 use crate::tiler::{GpuCommand, MAX_CLIP_RECTS, MAX_XFORMS, TileGrid, TileStats};
@@ -51,6 +52,35 @@ impl TiledCanvas {
     pub fn draw(&mut self, command: GpuCommand) -> &mut Self {
         self.commands.push(command);
         self
+    }
+
+    /// Appends an axis-aligned rectangle command and returns `&mut Self` for fluent chaining.
+    #[inline]
+    pub fn draw_rect(&mut self, rect_px: [f32; 4], fill: impl Into<Color>) -> &mut Self {
+        self.commands.push(GpuCommand::rounded_rect(rect_px, fill));
+        self
+    }
+
+    /// Appends a circle command inscribed in `rect_px` and returns `&mut Self` for fluent chaining.
+    #[inline]
+    pub fn draw_circle(&mut self, rect_px: [f32; 4], fill: impl Into<Color>) -> &mut Self {
+        self.commands.push(GpuCommand::circle(rect_px, fill));
+        self
+    }
+
+    /// Emits a line of GPU Bezier text directly into this canvas's command buffer without a
+    /// temporary allocation, returning the rendered advance width in pixels.
+    #[inline]
+    pub fn draw_text(
+        &mut self,
+        glyphs: &mut GlyphAtlas,
+        text: &str,
+        options: TextEmitOptions,
+    ) -> f32 {
+        if text.is_empty() {
+            return 0.0;
+        }
+        glyphs.emit_text(&mut self.commands, text, options)
     }
 
     /// Draws an anti-aliased line segment from `start_px` to `end_px` with `thickness_px`.

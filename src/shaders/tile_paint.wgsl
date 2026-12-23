@@ -317,17 +317,18 @@ fn main(
                             let vignette = 1.0 - 0.045 * edge_x * edge_x;
                             fill_col = vec4<f32>(fill_col.rgb * (v_grad * vignette), fill_col.a);
                         }
-                        var col = fill_col;
+                        let fill_pm = vec4<f32>(fill_col.rgb * fill_col.a, fill_col.a);
+                        var pm = fill_pm;
                         if (border_px > 0.0) {
                             let interior = clamp(-d - border_px + 0.5, 0.0, 1.0);
-                            col = mix(cmd.extra, fill_col, interior);
+                            let edge_pm = vec4<f32>(cmd.extra.rgb * cmd.extra.a, cmd.extra.a);
+                            pm = mix(edge_pm, fill_pm, interior);
                             if ((flags & 0x01000000u) != 0u) {
                                 let top_glint = (1.0 - smoothstep(border_px, border_px + 1.6, rel.y + half_size.y)) * interior;
-                                col = vec4<f32>(col.rgb + vec3<f32>(0.055) * top_glint, col.a);
+                                pm = vec4<f32>(pm.rgb + vec3<f32>(0.055) * top_glint * pm.a, pm.a);
                             }
                         }
-                        let a = col.a * alpha;
-                        src = vec4<f32>(col.rgb * a, a);
+                        src = pm * alpha;
                     }
                 } else if (kind == 1u) {
                     let local = q_px - cmd.rect.xy;
@@ -549,14 +550,15 @@ fn main(
                     let alpha = clamp(0.5 - d, 0.0, 1.0);
                     if (alpha > 0.0) {
                         let border_px = cmd.p1;
-                        var col = cmd.fill;
+                        let fill_pm = vec4<f32>(cmd.fill.rgb * cmd.fill.a, cmd.fill.a);
+                        var pm = fill_pm;
                         if (border_px > 0.0) {
                             let interior = clamp(-d - border_px + 0.5, 0.0, 1.0);
                             let edge_col = unpack_srgb_rgba8(cmd.aux_rgba);
-                            col = mix(edge_col, cmd.fill, interior);
+                            let edge_pm = vec4<f32>(edge_col.rgb * edge_col.a, edge_col.a);
+                            pm = mix(edge_pm, fill_pm, interior);
                         }
-                        let a = col.a * alpha;
-                        src = vec4<f32>(col.rgb * a, a);
+                        src = pm * alpha;
                     }
                 } else if (kind == 8u) {
                     // Analytical stroked symmetric chevron arrowhead SDF.
@@ -582,14 +584,15 @@ fn main(
                     let alpha = clamp(0.5 - d, 0.0, 1.0);
                     if (alpha > 0.0) {
                         let stroke_px = cmd.extra.z;
-                        var col = cmd.fill;
+                        let fill_pm = vec4<f32>(cmd.fill.rgb * cmd.fill.a, cmd.fill.a);
+                        var pm = fill_pm;
                         if (stroke_px > 0.0) {
                             let interior = clamp(-d - stroke_px + 0.5, 0.0, 1.0);
                             let edge_col = unpack_srgb_rgba8(cmd.aux_rgba);
-                            col = mix(edge_col, cmd.fill, interior);
+                            let edge_pm = vec4<f32>(edge_col.rgb * edge_col.a, edge_col.a);
+                            pm = mix(edge_pm, fill_pm, interior);
                         }
-                        let a = col.a * alpha;
-                        src = vec4<f32>(col.rgb * a, a);
+                        src = pm * alpha;
                     }
                 }
 
@@ -634,6 +637,9 @@ fn main(
             select(1.055 * pow(c.g, 1.0 / 2.4) - 0.055, c.g * 12.92, c.g <= 0.0031308),
             select(1.055 * pow(c.b, 1.0 / 2.4) - 0.055, c.b * 12.92, c.b <= 0.0031308),
         );
-        textureStore(out_cache, vec2<i32>(i32(px), i32(py)), vec4<f32>(srgb, clamp(acc.a, 0.0, 1.0)));
+        // Match the >= 0.996 opaque early-exit and CPU occlusion threshold so opaque UI never
+        // quantizes to 254/255 and leaks ~5% sRGB brightness from the scene behind it.
+        let out_a = select(clamp(acc.a, 0.0, 1.0), 1.0, acc.a >= 0.996);
+        textureStore(out_cache, vec2<i32>(i32(px), i32(py)), vec4<f32>(srgb, out_a));
     }
 }

@@ -5,8 +5,8 @@ use tiled_ui::{
     Color, CommandStampCache, CursorIcon, FocusState, GlyphAtlas, GpuCommand, GpuFrameData,
     KIND_CIRCLE, KIND_GLYPH, KIND_ICON, KIND_IMAGE, KIND_ROTATED_RECT, KIND_ROUNDED_RECT,
     KIND_SOFT_SHADOW, MAX_CLIP_RECTS, MAX_XFORMS, MotionStore, TILE_SIZE, TileGrid, TiledCanvas,
-    decode_png_rgba, pack_cmd_flags, pack_linear_as_srgb_rgba8, srgb_u8_to_linear,
-    unpack_cmd_flags,
+    decode_png_rgba, linear_to_srgb_u8, pack_cmd_flags, pack_linear_as_srgb_rgba8,
+    perceptual_alpha, srgb_u8_to_linear, unpack_cmd_flags,
 };
 
 fn arb_kind() -> impl Strategy<Value = u8> {
@@ -133,6 +133,23 @@ proptest! {
         let extra = extra_high & !0x00FF_FFFF;
         let packed = pack_cmd_flags(kind, clip, xform, extra);
         prop_assert_eq!(unpack_cmd_flags(packed), (kind, usize::from(clip), usize::from(xform), extra));
+    }
+
+    #[test]
+    fn pbt_perceptual_alpha_matches_srgb_transmittance(p1 in 0.0f32..=1.0, p2 in 0.0f32..=1.0) {
+        prop_assert_eq!(perceptual_alpha(0.0), 0.0);
+        prop_assert_eq!(perceptual_alpha(1.0), 1.0);
+        let (lo, hi) = if p1 <= p2 { (p1, p2) } else { (p2, p1) };
+        let a_lo = perceptual_alpha(lo);
+        let a_hi = perceptual_alpha(hi);
+        prop_assert!((0.0..=1.0).contains(&a_lo));
+        prop_assert!(a_lo <= a_hi, "must be monotonic: {lo} -> {a_lo}, {hi} -> {a_hi}");
+        let expected_srgb = ((1.0 - lo) * 255.0 + 0.5) as u8;
+        let actual_srgb = linear_to_srgb_u8(1.0 - a_lo);
+        prop_assert!(
+            actual_srgb.abs_diff(expected_srgb) <= 1,
+            "opacity {lo}: expected remaining sRGB {expected_srgb}, got {actual_srgb} (linear a={a_lo})"
+        );
     }
 
     #[test]
