@@ -49,8 +49,8 @@ pub use layout::{
 pub use tiler::{FLAG_SURFACE_SHADE, KIND_BADGE_SHAPE, KIND_CHEVRON};
 pub use tiler::{
     GpuCommand, GpuTile, KIND_CIRCLE, KIND_GLYPH, KIND_ICON, KIND_IMAGE, KIND_ROTATED_RECT,
-    KIND_ROUNDED_RECT, KIND_SOFT_SHADOW, MAX_CLIP_RECTS, MAX_XFORMS, TILE_SIZE, TileGrid,
-    TileStats, pack_cmd_flags, unpack_cmd_flags,
+    KIND_ROUNDED_RECT, KIND_SOFT_SHADOW, KIND_VIGNETTE, MAX_CLIP_RECTS, MAX_XFORMS, TILE_SIZE,
+    TileGrid, TileStats, pack_cmd_flags, unpack_cmd_flags,
 };
 
 #[cfg(test)]

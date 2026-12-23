@@ -68,6 +68,25 @@ impl TiledCanvas {
         self
     }
 
+    /// Appends a radial edge vignette command over `rect_px` and returns `&mut Self` for fluent
+    /// chaining.
+    #[inline]
+    pub fn draw_vignette(
+        &mut self,
+        rect_px: [f32; 4],
+        color: impl Into<Color>,
+        inner_radius: f32,
+        outer_radius: f32,
+    ) -> &mut Self {
+        self.commands.push(GpuCommand::vignette(
+            rect_px,
+            color,
+            inner_radius,
+            outer_radius,
+        ));
+        self
+    }
+
     /// Emits a line of GPU Bezier text directly into this canvas's command buffer without a
     /// temporary allocation, returning the rendered advance width in pixels.
     #[inline]

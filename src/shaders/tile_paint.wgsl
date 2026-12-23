@@ -594,6 +594,18 @@ fn main(
                         }
                         src = pm * alpha;
                     }
+                } else if (kind == 9u) {
+                    // Radial edge vignette over `cmd.rect`: clear inside `p0`, full `cmd.fill` at `p1`.
+                    let size = max(cmd.rect.zw, vec2<f32>(1.0));
+                    let uv = (q_px - cmd.rect.xy) / size * 2.0 - vec2<f32>(1.0);
+                    let d = length(uv) * 0.70710678;
+                    let span = max(cmd.p1 - cmd.p0, 1e-4);
+                    let t = clamp((d - cmd.p0) / span, 0.0, 1.0);
+                    let falloff = t * t * (3.0 - 2.0 * t);
+                    let a = cmd.fill.a * falloff;
+                    if (a > 0.0) {
+                        src = vec4<f32>(cmd.fill.rgb * a, a);
+                    }
                 }
 
                 src = src * clip_cov;

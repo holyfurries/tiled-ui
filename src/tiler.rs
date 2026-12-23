@@ -19,6 +19,7 @@ pub const KIND_BADGE_SHAPE: u8 = 6;
 pub const KIND_ROTATED_RECT: u8 = 7;
 #[cfg(feature = "game-primitives")]
 pub const KIND_CHEVRON: u8 = 8;
+pub const KIND_VIGNETTE: u8 = 9;
 
 /// Enables subtle vertical surface shading, gentle side vignette, and top bevel on rounded rects.
 #[cfg(feature = "game-primitives")]
@@ -89,6 +90,26 @@ impl GpuCommand {
             p0: 0.0,
             p1: 0.0,
             flags: pack_cmd_flags(KIND_CIRCLE, 0, 0, 0),
+            aux_rgba: 0,
+        }
+    }
+
+    /// Creates a radial edge vignette over `rect_px` that stays clear inside `inner_radius`
+    /// (`0.0..=1.0` from center to corner) and reaches full `color` at `outer_radius`.
+    #[inline]
+    pub fn vignette(
+        rect_px: [f32; 4],
+        color: impl Into<Color>,
+        inner_radius: f32,
+        outer_radius: f32,
+    ) -> Self {
+        Self {
+            rect: rect_px,
+            fill: color.into().to_linear(),
+            extra: [0.0; 4],
+            p0: inner_radius,
+            p1: outer_radius,
+            flags: pack_cmd_flags(KIND_VIGNETTE, 0, 0, 0),
             aux_rgba: 0,
         }
     }
